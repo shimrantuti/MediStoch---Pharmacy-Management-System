@@ -113,6 +113,17 @@ class Batch(models.Model):
     def __str__(self):
        
         return f"{self.medicine.medicine_name} - {self.batch_no}"
+
+    INVENTORY_STATUS_CHOICES = [
+    ("ACTIVE", "Active"),
+    ("DISPOSED", "Disposed"),
+]
+
+    inventory_status = models.CharField(
+    max_length=20,
+    choices=INVENTORY_STATUS_CHOICES,
+    default="ACTIVE"
+)
     
 
 class Order(models.Model):
