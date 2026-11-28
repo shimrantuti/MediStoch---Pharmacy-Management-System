@@ -1,157 +1,489 @@
-## PHARMACY-MANAGEMENT-SYSTEM
+## MEDISTOCK - PHARMACY-MANAGEMENT-SYSTEM
+
 
 ![Python](https://img.shields.io/badge/python-3.13-blue?logo=python&logoColor=white)
 ![Django](https://img.shields.io/badge/django-6.0-green?logo=django&logoColor=white)
-![PostgreSQL](https://img.shields.io/badge/postgresql-16-blue?logo=postgresql&logoColor=white)
-![React](https://img.shields.io/badge/react-vite-61dafb?logo=react&logoColor=white)
 ![License](https://img.shields.io/badge/license-MIT-yellow)
+![GitHub stars](https://img.shields.io/github/stars/shimrantuti/Pharmacy-Management-System?style=social)
 
-A full-stack pharmacy inventory and billing system. **Django REST Framework + JWT** backend, **React (Vite, Tailwind)** frontend, **PostgreSQL** database.
+A backend-focused Pharmacy Management System built with Django and Django REST Framework (DRF) to simulate real-world pharmacy inventory, batch management, sales, purchasing, and order workflows.
 
-Its core problem is selling stock safely: every sale must come from batches that are not expired, the earliest-expiring stock must go first, and stock levels must stay correct when orders are edited or cancelled.
+The system is designed around accurate stock tracking, batch-level inventory control, expiry management, role-based access, and transaction-safe operations.
+
+🚧 Current Status: Backend development is largely complete. React frontend integration is the next development phase.
+
+
+
+📌 Overview
+
+Managing medicines is more complex than simply storing a medicine name and quantity.
+
+A real pharmacy may have:
+
+Multiple batches of the same medicine
+
+Different expiry dates
+
+Different quantities across batches
+
+Changing stock after every sale
+
+Customer orders with different statuses
+
+Expired inventory that should not be sold
+
+Different permissions for administrators and sellers
+
+This project models these workflows through a RESTful Django backend with business rules enforced at the application level.
+
+
+🗃️ Database Design
+
+The system uses a relational database design centered around medicines, batches, suppliers, purchases, and orders.
+
+Main entities
+
+Category
+
+   │
+   └── Medicine
+   
+          │
+          └── Batch
+          
+                 │
+                 └── SalesOrderItem
+                 
+                          │
+                          └── Order
+
+Supplier
+
+   │
+   └── PurchaseOrder
+   
+          │
+          └── PurchaseInvoice
+
+The database design focuses on:
+
+Relationships between entities
+
+Batch-level inventory tracking
+
+Historical transaction data
+
+Normalized data storage
+
+Referential integrity
+
 
 ### Database Schema Design
 
 ![ER Diagram](https://github.com/user-attachments/assets/68c89bd8-0149-44c8-a54e-d4c627939ac1)
 
-👉 [View interactive Database Schema Design here](https://dbdiagram.io/d/69c2eeeefb2db18e3bf62206)
+👉 [View interactiveDatabase Schema Design here](https://dbdiagram.io/d/69c2eeeefb2db18e3bf62206)
 
----
 
-## Key Features
 
-- **Batch-level inventory** with expiry dates, MRP and purchase price per batch.
-- **FEFO sales (First-Expire-First-Out):** selling a quantity automatically allocates it across batches, earliest expiry first, starting from the batch the seller picked.
-- **Safe stock handling:** stock is deducted and restored inside database transactions; a `CHECK` constraint makes negative stock impossible at the database level.
-- **Order lifecycle:** `DRAFT -> COMPLETED` or `DRAFT -> CANCELLED`. Cancelling restores stock; completed and cancelled orders are frozen.
-- **Price snapshot:** each sale item stores `price_at_sale`, so later MRP changes never alter old bills. The server sets it; clients cannot.
-- **Expiry management:** expiring-soon (30 days), expired and out-of-stock reports; admins can remove expired batches from sellable inventory (`DISPOSED`).
-- **Role-based access (JWT):** `ADMIN` has full access, `SELLER` can sell and read stock. Roles are enforced on the server and mirrored in the JWT so the UI can adapt.
-- **Stock-in from the UI:** create a purchase order with a supplier, then **Receive Stock** records the supplier invoice and creates the stock batch in one transaction.
-- **Django admin** for back-office work.
+##  Key Features
 
-## Design decisions worth knowing
+✨ Key Features
 
-| Topic | Decision |
-|---|---|
-| Concurrency | Rows are locked with `select_for_update()` in one fixed order (Order -> Batches by id) so concurrent sales can't oversell or deadlock. Stock is changed with `F()` expressions, not read-modify-write. |
-| Server is the source of truth | `total_amount`, `price_at_sale` and order status transitions can't be set through the API; they are computed or validated server-side. |
-| Business rules live on the model | `SalesOrderItem.save()/delete()` enforce draft-only edits, expiry and stock checks, so the REST API and the Django admin follow the same rules. |
-| Dates | Expiry uses the pharmacy's local date (`TIME_ZONE=Asia/Kolkata`, `timezone.localdate()`), not UTC. |
-| Safe deletes | Records that would cascade-delete stock history (suppliers with purchases, invoices with batches...) return `409 Conflict`. Orders are cancelled, never deleted. |
-| Config | All environment-specific values come from environment variables; `DATABASE_URL` selects PostgreSQL, otherwise SQLite is used for quick local runs. |
+🔐 Authentication & Authorization
 
-## Tech Stack
+JWT-based authentication using Django REST Framework Simple JWT
 
-- **Backend:** Python 3.13, Django 6, Django REST Framework, SimpleJWT, django-cors-headers
-- **Database:** PostgreSQL (SQLite fallback for local development)
-- **Frontend:** React, Vite, Tailwind CSS, Axios
-- **Deployment:** Gunicorn, WhiteNoise, Render blueprint (`render.yaml`)
+Protected API endpoints
 
----
+Role-based access using Django Groups
 
-## Local setup
+Separate permissions for ADMIN and SELLER
 
-### 1. Backend
+Sellers can access permitted inventory data without receiving administrative operations
 
-```bash
+Admin-only expired-batch disposal
+
+💊 Medicine Management
+
+Create and manage medicines
+
+Organize medicines using categories
+
+Store generic name and description
+
+Configure medicine-specific low-stock thresholds
+
+Track total usable stock across batches
+
+📦 Batch-Level Inventory
+
+Multiple batches can belong to the same medicine
+
+Track:
+
+Batch number
+
+Manufacturing date
+
+Expiry date
+
+Purchase price
+
+MRP
+
+Current quantity
+
+Inventory status
+
+Maintain batch-level stock accuracy
+
+Prevent expired batches from being used for sales
+
+📊 Smart Stock Management
+
+The system dynamically identifies:
+
+🟢 Available stock
+
+⚠️ Low-stock medicines
+
+❌ Out-of-stock medicines
+
+⏳ Batches expiring soon
+
+🔴 Expired batches
+
+Expired stock is not counted as usable inventory.
+
+🧾 Sales & Order Management
+
+Orders follow a controlled lifecycle:
+
+DRAFT
+  │
+  ├── COMPLETED
+  │
+  └── CANCELLED
+
+The system supports:
+
+Customer name and phone number
+
+Multiple medicines in an order
+
+Multiple batches for the same medicine
+
+Automatic stock deduction
+
+Automatic bill calculation
+
+Sale-time price storage
+
+Order cancellation with stock restoration
+
+Protection against modifying completed/cancelled orders
+
+Protection against changing customer information after order creation
+
+🔄 Multi-Batch Stock Allocation
+
+When a requested quantity cannot be fulfilled from one batch, the system can allocate stock across multiple valid batches.
+
+Example:
+
+Requested: 18 units
+
+Batch A → 10 units
+Batch B → 8 units
+------------------
+Total    → 18 units
+
+Only non-expired batches with available stock are considered.
+
+Batch selection is performed according to expiry order to help prioritize batches with earlier expiry dates.
+
+🗑️ Expired Inventory Disposal
+
+Expired stock can remain in the database for historical purposes while being removed from active inventory.
+
+Inventory follows:
+
+ACTIVE → DISPOSED
+
+Expired batches with remaining stock appear in the expired-batch dashboard
+
+Only ADMIN users can dispose of expired inventory
+
+Disposal does not delete the database record
+
+Historical inventory information is preserved
+
+🏭 Supplier & Purchase Management
+
+Manage suppliers
+
+Create purchase orders
+
+Track purchase invoices
+
+Associate purchased stock with batches
+
+Maintain purchase history
+
+📄 API Pagination
+
+Large API responses use DRF pagination.
+
+Current default:
+
+Page size: 10
+
+This keeps inventory and dashboard responses manageable as the dataset grows.
+
+🧠 Important Business Rules
+
+The backend enforces several rules instead of relying only on the frontend.
+
+Stock cannot become negative
+
+Before selling or modifying an item, the system verifies available batch quantity.
+
+Expired medicines cannot be sold
+
+Only batches whose expiry date is later than the current date are considered usable.
+
+Expired stock does not count as available stock
+
+A medicine is considered out of stock when it has no usable quantity in any non-expired batch.
+
+Completed orders are protected
+
+Once an order is completed, its items cannot be modified.
+
+Cancelled orders are protected
+
+Cancelled orders cannot be modified again.
+
+Customer information is immutable
+
+Customer name and phone number cannot be changed after order creation.
+
+Sale price is preserved
+
+price_at_sale stores the medicine price used during the transaction so that historical billing remains accurate even if the batch MRP changes later.
+
+⚙️ Transaction-Safe Inventory Operations
+
+Inventory changes are handled carefully to prevent inconsistent stock.
+
+The project uses:
+
+transaction.atomic()
+
+select_for_update()
+
+Django F() expressions
+
+These are used for operations such as:
+
+Selling stock
+
+Updating order items
+
+Changing batches
+
+Restoring stock after cancellation
+
+Deleting order items
+
+Multi-batch stock allocation
+
+This helps ensure that related database changes succeed or fail together and reduces the risk of incorrect stock updates during concurrent operations.
+
+📊 Dashboard APIs
+
+The backend provides dedicated endpoints for important inventory conditions.
+
+Endpoint
+
+Purpose
+
+/inventory/batch/out_of_stock/
+
+Medicines with no usable stock
+
+/inventory/batch/expiring_soon/
+
+Batches expiring within 30 days
+
+/inventory/batch/expired/
+
+Expired batches with remaining active stock
+
+/inventory/batch/{id}/dispose/
+
+Admin-only expired-batch disposal
+
+These results are calculated dynamically from the current inventory state.
+
+
+🛠️ Tech Stack
+
+Category
+
+Technology
+
+Language
+
+Python
+
+Backend
+
+Django 6.0.3
+
+API
+
+Django REST Framework 3.16.1
+
+Authentication
+
+Simple JWT
+
+Database
+
+SQLite
+
+Admin Interface
+
+Django Admin
+
+API Testing
+
+Postman
+
+Version Control
+
+Git & GitHub
+
+Development
+
+VS Code
+
+📁 Project Structure
+
+Pharmacy-Management-System/
+
+│
+
+├── core/
+
+│   ├── settings.py
+
+│   ├── urls.py
+
+
+│   └── ...
+
+│
+
+├── inventory/
+
+│   ├── models.py
+
+│   ├── serializers.py
+
+│   ├── views.py
+
+│   ├── permissions.py
+
+│   ├── urls.py
+
+│   └── migrations/
+
+│
+
+├── manage.py
+
+├── requirements.txt
+
+
+├── README.md
+
+└── db.sqlite3
+
+🚀 Installation & Setup
+
+1. Clone the repository
+
 git clone https://github.com/shimrantuti/Pharmacy-Management-System.git
 cd Pharmacy-Management-System
 
-python -m venv .venv
-source .venv/bin/activate          # Windows: .venv\Scripts\activate
+2. Create a virtual environment
+
+python -m venv venv
+
+3. Activate the virtual environment
+
+Windows
+
+venv\Scripts\activate
+
+Linux / macOS
+
+source venv/bin/activate
+
+4. Install dependencies
+
 pip install -r requirements.txt
 
-cp .env.example .env               # Windows: copy .env.example .env
-```
+5. Apply migrations
 
-**Option A, SQLite (quickest):** leave `DATABASE_URL` commented out in `.env`.
+python manage.py migrate
 
-**Option B, PostgreSQL (matches production):**
+6. Create an administrator
 
-```bash
-docker compose up -d db
-# then uncomment DATABASE_URL in .env:
-# DATABASE_URL=postgresql://pharmacy:pharmacy@localhost:5432/pharmacy
-```
-
-```bash
-python manage.py migrate           # also creates the ADMIN and SELLER roles
 python manage.py createsuperuser
+
+7. Start the development server
+
 python manage.py runserver
-```
 
-Create staff users in `http://127.0.0.1:8000/admin/` and add them to the **ADMIN** or **SELLER** group. (Superusers are treated as admins.)
+The application will be available at:
 
-### 2. Frontend
+http://127.0.0.1:8000/
 
-```bash
-cd frontend
-npm install
-npm run dev                        # http://localhost:5173
-```
+🔑 Admin Panel
 
-### 3. Tests
+Open:
 
-```bash
-python manage.py test
-```
+http://127.0.0.1:8000/admin/
 
-The suite covers FEFO allocation, stock restore on cancel/edit/delete, expired and disposed batches, the order lifecycle, price/total tampering, role permissions, JWT role claims, and delete safety.
+Use the superuser credentials created during setup.
 
----
+Django Admin can be used to manage core pharmacy data and inspect database records during development.
 
-## API overview
+🧪 API Testing
 
-All endpoints need `Authorization: Bearer <access token>`.
+The REST API can be tested using tools such as Postman.
 
-| Method & path | Who | Purpose |
-|---|---|---|
-| `POST /api/token/`, `POST /api/token/refresh/` | public | Login (token includes `role`) and refresh |
-| `/inventory/category/`, `/inventory/medicine/` | Admin write, Seller read | Master data (`?search=` on medicines) |
-| `/inventory/batch/?medicine=<id>` | Admin write, Seller read | Sellable batches in FEFO order |
-| `GET /inventory/batch/expiring_soon/`, `expired/`, `out_of_stock/` | Admin, Seller | Stock reports |
-| `POST /inventory/batch/<id>/dispose/` | Admin | Remove an expired batch from inventory |
-| `POST /inventory/order/` | Admin, Seller | Start a `DRAFT` order |
-| `POST /inventory/order/<id>/add_medicine/` | Admin, Seller | FEFO allocation of `{medicine, starting_batch, quantity}` |
-| `PATCH /inventory/order/<id>/` `{"status": "COMPLETED"}` | Admin, Seller | Complete the sale |
-| `POST /inventory/order/<id>/cancel_order/` | Admin, Seller | Cancel and restore stock |
-| `/inventory/SalesOrderItem/` | Admin, Seller | Edit or remove items of a draft order |
-| `/inventory/supplier/`, `purchaseOrder/`, `purchaseInvoice/` | Admin | Purchasing |
-| `POST /inventory/purchaseOrder/<id>/receive/` | Admin | Receive stock: creates the invoice and batch, completes the order |
+Authentication flow:
 
----
+Login
+  ↓
+Receive JWT access token
+  ↓
+Send token with protected requests
+  ↓
+Access permitted API resources
 
-## Deployment
+Example authorization header:
 
-### Backend + PostgreSQL on Render
+Authorization: Bearer <access_token>
 
-1. Push the repo to GitHub, then in Render choose **New -> Blueprint** and select the repo. `render.yaml` provisions the web service and a PostgreSQL database and wires `DATABASE_URL` for you.
-2. Fill in the variables Render asks for:
-   - `CORS_ALLOWED_ORIGINS`: your frontend URL, e.g. `https://pharmacy.netlify.app`
-   - `CSRF_TRUSTED_ORIGINS`: the API's own URL, e.g. `https://pharmacy-api.onrender.com`
-   - `DJANGO_SUPERUSER_USERNAME`, `DJANGO_SUPERUSER_EMAIL`, `DJANGO_SUPERUSER_PASSWORD`
-3. `build.sh` installs dependencies, collects static files, runs migrations and creates the first admin.
 
-### Frontend (Netlify / Vercel / Cloudflare Pages)
 
-- Build command `npm run build`, publish directory `dist`, base directory `frontend`.
-- Set `VITE_API_URL` to your deployed API URL (no trailing slash).
-- `frontend/public/_redirects` makes React Router deep links work on Netlify.
-
-### Environment variables
-
-| Variable | Purpose |
-|---|---|
-| `DJANGO_SECRET_KEY` | Required when `DJANGO_DEBUG` is off |
-| `DJANGO_DEBUG` | `True` for local development only |
-| `DATABASE_URL` | `postgresql://USER:PASSWORD@HOST:PORT/DBNAME` (add `?sslmode=require` if your host needs it) |
-| `DJANGO_ALLOWED_HOSTS`, `CORS_ALLOWED_ORIGINS`, `CSRF_TRUSTED_ORIGINS` | Comma-separated lists |
-| `DJANGO_TIME_ZONE` | Defaults to `Asia/Kolkata` |
-
----
-
-## Screenshots
+## 📷 Screenshots
 
 ### Admin Login
 ![Admin Login](https://github.com/user-attachments/assets/f0fb515a-d2af-4374-8705-5b9c3b338fec)
@@ -171,14 +503,234 @@ All endpoints need `Authorization: Bearer <access token>`.
 ### Purchase Detail Entry
 ![Purchase Detail](https://github.com/user-attachments/assets/1bfcf224-844c-49a3-b6cf-8a0a63eaa6f7)
 
+
+
+🔍 Technical Challenges & Solutions
+
+1. Preventing Incorrect Stock Updates
+
+Problem
+
+Simple stock updates can produce incorrect quantities when multiple database operations affect the same batch.
+
+Solution
+
+The project uses:
+
+transaction.atomic()
+select_for_update()
+F()
+
+to make stock-changing operations safer and transaction-aware.
+
+2. Selling One Medicine From Multiple Batches
+
+Problem
+
+A requested quantity may exceed the stock available in the selected batch.
+
+Solution
+
+The backend checks subsequent valid batches and allocates the requested quantity across them while maintaining individual batch records.
+
+3. Restoring Stock After Order Cancellation
+
+Problem
+
+Cancelling an order must return its sold quantities to the correct batches.
+
+Solution
+
+The system restores each order item's quantity to its associated batch inside a database transaction.
+
+4. Preventing Expired Stock From Being Sold
+
+Problem
+
+A medicine can still have quantity remaining after its expiry date.
+
+Solution
+
+Sales operations check batch expiry before allocation and only consider valid, non-expired stock.
+
+5. Preserving Historical Sale Prices
+
+Problem
+
+The current MRP of a batch may change after a sale.
+
+Solution
+
+The system stores:
+
+price_at_sale
+
+on every SalesOrderItem.
+
+This keeps historical billing independent of future price changes.
+
+6. Preserving Expired Inventory History
+
+Problem
+
+Deleting expired batches would remove useful historical information.
+
+Solution
+
+Instead of deleting the record, the system changes:
+
+ACTIVE → DISPOSED
+
+This keeps the database history while removing the batch from active inventory.
+
+7. Role-Based Inventory Operations
+
+Problem
+
+Every authenticated user should not be able to perform administrative inventory actions.
+
+Solution
+
+Custom DRF permission classes restrict operations based on authentication and Django Groups.
+
+For example:
+
+SELLER
+  ├── View permitted inventory
+  ├── View expired batches
+  └── Cannot dispose expired stock
+
+ADMIN
+  ├── Inventory management
+  └── Dispose expired stock
+
+📌 Current Development Status
+
+Completed
+
+Django backend
+
+Django REST Framework APIs
+
+JWT authentication
+
+Role-based permissions
+
+Medicine management
+
+Category management
+
+Supplier management
+
+Purchase management
+
+Batch-level inventory
+
+Multi-batch sales allocation
+
+Automatic stock deduction
+
+Stock restoration on cancellation
+
+Order lifecycle management
+
+Expiry management
+
+Out-of-stock API
+
+Expiring-soon API
+
+Expired-batch API
+
+Admin-only batch disposal
+
+API pagination
+
+In Progress
+
+React frontend
+
+Frontend dashboard
+
+Frontend role-based UI
+
+API integration with React
+
+Planned
+
+Swagger / OpenAPI documentation
+
+Automated backend tests
+
+PostgreSQL configuration
+
+Dockerization
+
+Production deployment
+
+🔮 Future Improvements
+
+Possible future enhancements include:
+
+PostgreSQL for production database workloads
+
+Docker-based development and deployment
+
+Automated testing with Django/DRF test suites
+
+Swagger/OpenAPI documentation
+
+Improved search and filtering
+
+Barcode / QR-based inventory operations
+
+Advanced analytics dashboard
+
+Demand forecasting
+
+Expiry and stock trend analysis
+
+Production deployment
+
+🎯 Project Highlights
+
+This project focuses on backend engineering and real-world business logic, rather than only CRUD operations.
+
+Key learning areas include:
+
+REST API design
+
+Database modeling
+
+Django ORM
+
+DRF serializers and viewsets
+
+JWT authentication
+
+Role-based authorization
+
+Transaction management
+
+Concurrency-aware stock updates
+
+Inventory business rules
+
+Batch-level stock management
+
+API pagination
+
+Git and GitHub workflow   
+
+
+## 🙌 Author
+
+B.Tech Computer Science & Engineering
+BIT Mesra
+
+GitHub: [https://github.com/shimrantuti](https://github.com/shimrantuti)
+
+##  If you like this project
+Give it a ⭐ on GitHub and share your feedback!
+
 ---
-
-## Known limitations / future work
-
-- `PurchaseOrder.medicine_name` is a plain text field and each purchase order holds a single medicine; a proper `PurchaseOrderItem` table linked to `Medicine` would be the next schema improvement.
-- Add a concurrency test that fires simultaneous sales at one batch (it is only meaningful on PostgreSQL).
-- Returns/refunds, GST invoices and PDF bills.
-
-## License
-
-MIT
