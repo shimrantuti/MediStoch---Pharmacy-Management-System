@@ -1,6 +1,7 @@
 
 import { useEffect, useState } from "react";
 import api from "../services/api";
+import { NewPurchaseModal, ReceiveStockModal } from "./PurchaseForms";
 
 function Purchases() {
   const [purchases, setPurchases] = useState([]);
@@ -9,6 +10,8 @@ function Purchases() {
   const [error, setError] = useState("");
   const [processingId, setProcessingId] = useState(null);
   const [message, setMessage] = useState("");
+  const [showNew, setShowNew] = useState(false);
+  const [receiving, setReceiving] = useState(null);
 
   const loadPurchases = async () => {
     try {
@@ -38,45 +41,6 @@ function Purchases() {
   useEffect(() => {
     loadPurchases();
   }, []);
-
-  const handleCompletePurchase = async (purchaseId) => {
-    if (
-      !window.confirm(
-        `Complete purchase order #${purchaseId}?`
-      )
-    ) {
-      return;
-    }
-
-    try {
-      setProcessingId(purchaseId);
-      setError("");
-      setMessage("");
-
-      await api.patch(
-        `/inventory/purchaseOrder/${purchaseId}/`,
-        {
-          status: "COMPLETED",
-        }
-      );
-
-      setMessage(
-        `Purchase order #${purchaseId} completed successfully.`
-      );
-
-      await loadPurchases();
-    } catch (err) {
-      console.error(err.response?.data || err);
-
-      setError(
-        err.response?.data
-          ? JSON.stringify(err.response.data)
-          : "Could not complete purchase."
-      );
-    } finally {
-      setProcessingId(null);
-    }
-  };
 
   const filteredPurchases = purchases.filter((purchase) =>
     [
@@ -137,6 +101,14 @@ function Purchases() {
             </p>
           </div>
 
+          <div className="flex flex-wrap gap-3">
+          <button
+            type="button"
+            onClick={() => setShowNew(true)}
+            className="rounded-xl bg-[#246B62] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#173D2D]"
+          >
+            + New Purchase Order
+          </button>
           <button
             type="button"
             onClick={loadPurchases}
@@ -145,6 +117,7 @@ function Purchases() {
           >
             {loading ? "Refreshing..." : "Refresh"}
           </button>
+          </div>
         </div>
 
         {/* Summary */}
@@ -289,9 +262,7 @@ function Purchases() {
                           {isPending ? (
                             <button
                               type="button"
-                              onClick={() =>
-                                handleCompletePurchase(purchase.id)
-                              }
+                              onClick={() => setReceiving(purchase)}
                               disabled={
                                 loading ||
                                 processingId !== null
@@ -299,8 +270,8 @@ function Purchases() {
                               className="rounded-lg bg-[#246B62] px-4 py-2 text-xs font-semibold text-white hover:bg-[#173D2D] disabled:opacity-60"
                             >
                               {isProcessing
-                                ? "Completing..."
-                                : "Complete Purchase"}
+                                ? "Saving..."
+                                : "Receive Stock"}
                             </button>
                           ) : status === "COMPLETED" ? (
                             <span className="text-xs font-medium text-emerald-700">
@@ -333,6 +304,29 @@ function Purchases() {
           )}
         </div>
       </div>
+
+      {showNew && (
+        <NewPurchaseModal
+          onClose={() => setShowNew(false)}
+          onDone={() => {
+            setShowNew(false);
+            setMessage("Purchase order created.");
+            loadPurchases();
+          }}
+        />
+      )}
+
+      {receiving && (
+        <ReceiveStockModal
+          purchase={receiving}
+          onClose={() => setReceiving(null)}
+          onDone={() => {
+            setMessage(`Stock received for order #${receiving.id}. The new batch is now in Batches.`);
+            setReceiving(null);
+            loadPurchases();
+          }}
+        />
+      )}
     </div>
   );
 }

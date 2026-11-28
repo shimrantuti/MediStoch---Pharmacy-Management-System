@@ -1,96 +1,129 @@
-
 import { useEffect, useState } from "react";
 import { NavLink } from "react-router-dom";
 import {
-  AlertCircle,
-  Clock3,
-  PackageCheck,
-  ArrowUpRight,
+  ArrowRight,
   Boxes,
-  Leaf,
+  CircleAlert,
+  CircleCheck,
+  ClipboardList,
+  Clock3,
+  PackagePlus,
+  PackageX,
+  Pill,
   RefreshCw,
+  ShoppingCart,
+  Tags,
+  Truck,
 } from "lucide-react";
 import api from "../services/api";
 
-const cardStyles = {
-  outOfStock: {
-    border: "border-l-red-500",
-    iconBg: "bg-red-50",
-    iconColor: "text-red-600",
-    icon: AlertCircle,
-    label: "Needs attention",
-  },
-  expiringSoon: {
-    border: "border-l-orange-500",
-    iconBg: "bg-orange-50",
-    iconColor: "text-orange-600",
-    icon: Clock3,
-    label: "Expiry approaching",
-  },
-  expired: {
-    border: "border-l-[#287451]",
-    iconBg: "bg-[#E7F5E9]",
-    iconColor: "text-[#287451]",
-    icon: PackageCheck,
-    label: "Requires review",
-  },
+const daysUntil = (dateString) => {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  return Math.round((new Date(`${dateString}T00:00:00`) - today) / 86400000);
 };
 
-function SummaryCard({ title, value, description, styles }) {
-  const Icon = styles.icon;
+const formatDate = (dateString) =>
+  new Date(`${dateString}T00:00:00`).toLocaleDateString("en-IN", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  });
+
+function greeting() {
+  const hour = new Date().getHours();
+  if (hour < 12) return "Good morning";
+  if (hour < 17) return "Good afternoon";
+  return "Good evening";
+}
+
+const TONES = {
+  red: { bar: "bg-red-500", soft: "bg-red-50 text-red-600", chip: "bg-red-100 text-red-700" },
+  orange: { bar: "bg-orange-500", soft: "bg-orange-50 text-orange-600", chip: "bg-orange-100 text-orange-700" },
+  slate: { bar: "bg-slate-500", soft: "bg-slate-100 text-slate-600", chip: "bg-slate-200 text-slate-700" },
+};
+
+function AlertPanel({ title, subtitle, icon: Icon, tone, count, loading, rows, emptyText }) {
+  const colors = TONES[tone];
 
   return (
-    <div
-      className={`group rounded-2xl border border-[#E8E8DF] border-l-4 ${styles.border} bg-white p-5 shadow-[0_3px_12px_rgba(23,61,45,0.04)] transition duration-200 hover:-translate-y-1 hover:shadow-[0_10px_25px_rgba(23,61,45,0.08)] sm:p-6`}
-    >
-      <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0">
-          <p className="text-sm font-medium text-slate-500">{title}</p>
+    <section className="flex flex-col overflow-hidden rounded-2xl border border-[#E3E8DD] bg-white shadow-sm">
+      <div className={`h-1 ${colors.bar}`} />
 
-          <p className="mt-3 text-3xl font-bold tracking-tight text-[#173D2D]">
-            {value}
-          </p>
-
-          <p className="mt-2 text-sm leading-5 text-slate-500">
-            {description}
-          </p>
+      <div className="flex items-start justify-between gap-3 p-5 pb-3">
+        <div className="flex items-center gap-3">
+          <span className={`flex h-11 w-11 items-center justify-center rounded-xl ${colors.soft}`}>
+            <Icon size={21} />
+          </span>
+          <div>
+            <h3 className="font-bold text-[#173D2D]">{title}</h3>
+            <p className="text-xs text-slate-500">{subtitle}</p>
+          </div>
         </div>
 
-        <div
-          className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl ${styles.iconBg} ${styles.iconColor}`}
-        >
-          <Icon size={23} strokeWidth={1.8} />
-        </div>
-      </div>
-
-      <div className="mt-5 border-t border-slate-100 pt-3">
-        <span className={`text-xs font-semibold ${styles.iconColor}`}>
-          {styles.label}
+        <span className="text-3xl font-bold tracking-tight text-[#173D2D]">
+          {loading ? <span className="inline-block h-8 w-8 animate-pulse rounded bg-slate-200" /> : count}
         </span>
       </div>
-    </div>
+
+      <div className="flex-1 px-5 pb-2">
+        {loading ? (
+          <div className="space-y-3 py-2">
+            {[0, 1, 2].map((i) => (
+              <div key={i} className="h-10 animate-pulse rounded-lg bg-slate-100" />
+            ))}
+          </div>
+        ) : rows.length === 0 ? (
+          <div className="flex items-center gap-2 py-6 text-sm text-emerald-700">
+            <CircleCheck size={18} />
+            {emptyText}
+          </div>
+        ) : (
+          <ul className="divide-y divide-slate-100">
+            {rows.map((row) => (
+              <li key={row.key} className="flex items-center justify-between gap-3 py-2.5">
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-semibold text-slate-800">{row.primary}</p>
+                  <p className="truncate text-xs text-slate-500">{row.secondary}</p>
+                </div>
+                <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${colors.chip}`}>
+                  {row.badge}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      <NavLink
+        to="/batches"
+        className="flex items-center justify-between border-t border-slate-100 px-5 py-3 text-sm font-semibold text-[#287451] transition hover:bg-[#F0F8F0]"
+      >
+        View all
+        <ArrowRight size={16} />
+      </NavLink>
+    </section>
   );
 }
 
 function Dashboard() {
-  const [outOfStock, setOutOfStock] = useState(0);
-  const [expiringSoon, setExpiringSoon] = useState(0);
-  const [expiredBatches, setExpiredBatches] = useState(0);
+  const [data, setData] = useState({ out: null, soon: null, expired: null });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [reloadKey, setReloadKey] = useState(0);
 
   const role = (localStorage.getItem("role") || "UNKNOWN").toUpperCase();
 
   const quickActions = [
-    { label: "Manage Categories", path: "/categories", icon: Boxes },
-    { label: "View Medicines", path: "/medicines", icon: PackageCheck },
-    { label: "View Batches", path: "/batches", icon: PackageCheck },
-    { label: "Create New Sale", path: "/sales/new", icon: ArrowUpRight },
-    { label: "View Orders", path: "/orders", icon: Boxes },
+    { label: "New Sale", hint: "Bill a customer", path: "/sales/new", icon: ShoppingCart, primary: true },
+    { label: "Orders", hint: "Sales history", path: "/orders", icon: ClipboardList },
+    { label: "Medicines", hint: "Browse and add", path: "/medicines", icon: Pill },
+    { label: "Batches", hint: "Stock and expiry", path: "/batches", icon: Boxes },
+    { label: "Categories", hint: "Organise medicines", path: "/categories", icon: Tags },
     ...(role === "ADMIN"
       ? [
-          { label: "Manage Suppliers", path: "/suppliers", icon: Boxes },
-          { label: "Manage Purchases", path: "/purchases", icon: ArrowUpRight },
+          { label: "Suppliers", hint: "Who you buy from", path: "/suppliers", icon: Truck },
+          { label: "Purchases", hint: "Stock coming in", path: "/purchases", icon: PackagePlus },
         ]
       : []),
   ];
@@ -98,207 +131,183 @@ function Dashboard() {
   useEffect(() => {
     let active = true;
 
-    async function fetchDashboardData() {
+    async function load() {
       setLoading(true);
       setError("");
 
       try {
-        const [
-          outOfStockResponse,
-          expiringSoonResponse,
-          expiredResponse,
-        ] = await Promise.all([
+        const [out, soon, expired] = await Promise.all([
           api.get("/inventory/batch/out_of_stock/"),
           api.get("/inventory/batch/expiring_soon/"),
           api.get("/inventory/batch/expired/"),
         ]);
 
-        if (!active) return;
-
-        setOutOfStock(outOfStockResponse.data.count ?? 0);
-        setExpiringSoon(expiringSoonResponse.data.count ?? 0);
-        setExpiredBatches(expiredResponse.data.count ?? 0);
+        if (active) setData({ out: out.data, soon: soon.data, expired: expired.data });
       } catch (err) {
         console.error("Failed to load dashboard data:", err);
-
-        if (active) {
-          setError(
-            "Dashboard data could not be loaded. Check your connection and login."
-          );
-        }
+        if (active) setError("Dashboard data could not be loaded. Check your connection and login.");
       } finally {
         if (active) setLoading(false);
       }
     }
 
-    fetchDashboardData();
-
+    load();
     return () => {
       active = false;
     };
-  }, []);
+  }, [reloadKey]);
+
+  const top = (payload) => (payload?.results || []).slice(0, 5);
+
+  const outRows = top(data.out).map((m) => ({
+    key: m.medicine_id,
+    primary: m.medicine_name,
+    secondary: "No sellable stock available",
+    badge: "0 left",
+  }));
+
+  const soonRows = top(data.soon).map((b) => {
+    const days = daysUntil(b.expiry_date);
+    return {
+      key: b.id,
+      primary: b.medicine_name || `Batch ${b.batch_no}`,
+      secondary: `Batch ${b.batch_no} · ${b.current_quantity} in stock · ${formatDate(b.expiry_date)}`,
+      badge: days <= 0 ? "Today" : `${days} day${days === 1 ? "" : "s"}`,
+    };
+  });
+
+  const expiredRows = top(data.expired).map((b) => ({
+    key: b.id,
+    primary: b.medicine_name || `Batch ${b.batch_no}`,
+    secondary: `Batch ${b.batch_no} · expired ${formatDate(b.expiry_date)}`,
+    badge: `${b.current_quantity} units`,
+  }));
 
   return (
-    <div className="min-h-screen bg-[#FAF8F1]">
-      <main className="space-y-7 px-5 pb-8 pt-4 sm:px-8 sm:pb-10 sm:pt-5 lg:px-10">
+    <div className="space-y-7 px-5 pb-10 pt-6 sm:px-8 lg:px-10">
+      {/* Welcome banner */}
+      <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#173D2D] via-[#1D5039] to-[#287451] p-7 text-white shadow-lg sm:p-9">
+        <div className="absolute -right-16 -top-20 h-64 w-64 rounded-full bg-white/10" />
+        <div className="absolute -bottom-24 right-24 h-48 w-48 rounded-full bg-[#D6A84F]/20" />
 
-        {/* Welcome Banner */}
-        <section className="relative isolate overflow-hidden rounded-2xl bg-white shadow-[0_5px_24px_rgba(23,61,45,0.06)]">
-          <div className="absolute inset-y-0 left-0 w-1.5 bg-[#287451]" />
-          <div className="absolute -right-12 -top-16 -z-10 h-48 w-48 rounded-full bg-[#E7F5E9] sm:h-64 sm:w-64" />
-          <div className="absolute right-28 top-24 -z-10 h-16 w-16 rounded-full bg-[#F5E8C8]/70" />
+        <div className="relative max-w-2xl">
+          <p className="text-sm font-medium text-green-100/80">{greeting()} 👋</p>
+          <h1 className="mt-1 text-3xl font-bold tracking-tight sm:text-4xl">
+            {role === "ADMIN" ? "Here is your pharmacy today" : "Ready to serve customers"}
+          </h1>
+          <p className="mt-3 max-w-xl text-green-50/75">
+            Keep an eye on stock that needs attention, then jump straight into billing.
+          </p>
 
-          <div className="relative flex flex-col justify-between gap-6 p-6 sm:flex-row sm:items-center sm:p-8 lg:p-9">
-            <div className="max-w-2xl">
-              <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-[#D5E9D8] bg-[#F0F8F0] px-3 py-1.5 text-xs font-bold uppercase tracking-wider text-[#287451]">
-                <Leaf size={14} />
-                Pharmacy overview
-              </div>
-
-              <h1 className="text-2xl font-bold tracking-tight text-[#173D2D] sm:text-3xl lg:text-4xl">
-                Welcome to MediStock
-              </h1>
-
-              <p className="mt-3 max-w-xl text-sm leading-6 text-slate-500 sm:text-base">
-                Monitor stock availability, upcoming expiries, and expired
-                medicine batches from one place.
-              </p>
-
-              <NavLink
-                to="/categories"
-                className="mt-6 inline-flex items-center gap-2 rounded-xl bg-[#287451] px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-[#205B40] focus:outline-none focus:ring-4 focus:ring-[#287451]/20"
-              >
-                Manage Categories
-                <ArrowUpRight size={17} />
-              </NavLink>
-            </div>
-
-            <div className="hidden shrink-0 sm:flex sm:h-32 sm:w-32 lg:h-40 lg:w-40">
-              <div className="flex h-full w-full items-center justify-center rounded-full border-[10px] border-[#E7F5E9] bg-[#173D2D] shadow-lg">
-                <div className="flex h-20 w-20 items-center justify-center rounded-2xl bg-white/10 text-4xl font-bold text-[#D6A84F] lg:h-24 lg:w-24 lg:text-5xl">
-                  +
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div className="h-1 w-full bg-gradient-to-r from-[#173D2D] via-[#287451] to-[#D6A84F]" />
-        </section>
-
-        {/* Error Message */}
-        {error && (
-          <div
-            role="alert"
-            className="flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700"
-          >
-            <AlertCircle size={19} className="mt-0.5 shrink-0" />
-            <div className="flex-1">{error}</div>
-
-            <button
-              type="button"
-              onClick={() => window.location.reload()}
-              className="inline-flex shrink-0 items-center gap-1 font-semibold hover:underline"
+          <div className="mt-6 flex flex-wrap gap-3">
+            <NavLink
+              to="/sales/new"
+              className="inline-flex items-center gap-2 rounded-xl bg-white px-5 py-3 text-sm font-semibold text-[#173D2D] shadow transition hover:bg-green-50"
             >
-              <RefreshCw size={14} />
-              Retry
-            </button>
-          </div>
-        )}
-
-        {/* Inventory Summary */}
-        <section>
-          <div className="mb-5 flex flex-col justify-between gap-2 sm:flex-row sm:items-end">
-            <div>
-              <p className="text-xs font-bold uppercase tracking-[0.16em] text-[#287451]">
-                Stock monitoring
-              </p>
-              <h2 className="mt-1 text-xl font-bold tracking-tight text-[#173D2D] sm:text-2xl">
-                Inventory Summary
-              </h2>
-              <p className="mt-1 text-sm text-slate-500">
-                Important stock information for your pharmacy.
-              </p>
-            </div>
-
+              <ShoppingCart size={17} />
+              Start a new sale
+            </NavLink>
             <NavLink
               to="/batches"
-              className="inline-flex items-center gap-1 self-start text-sm font-semibold text-[#287451] hover:text-[#173D2D] sm:self-auto"
+              className="inline-flex items-center gap-2 rounded-xl border border-white/30 px-5 py-3 text-sm font-semibold text-white transition hover:bg-white/10"
             >
-              View all batches
-              <ArrowUpRight size={16} />
+              Check stock
+              <ArrowRight size={16} />
             </NavLink>
           </div>
+        </div>
+      </section>
 
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-            <SummaryCard
-              title="Out of Stock"
-              value={loading ? "—" : outOfStock}
-              description="Batches with no available stock"
-              styles={cardStyles.outOfStock}
-            />
+      {error && (
+        <div role="alert" className="flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+          <CircleAlert size={19} className="mt-0.5 shrink-0" />
+          <div className="flex-1">{error}</div>
+          <button
+            type="button"
+            onClick={() => setReloadKey((k) => k + 1)}
+            className="inline-flex shrink-0 items-center gap-1 font-semibold hover:underline"
+          >
+            <RefreshCw size={14} />
+            Retry
+          </button>
+        </div>
+      )}
 
-            <SummaryCard
-              title="Expiring Soon"
-              value={loading ? "—" : expiringSoon}
-              description="Batches approaching expiry"
-              styles={cardStyles.expiringSoon}
-            />
+      {/* Attention panels */}
+      <section>
+        <div className="mb-4">
+          <h2 className="text-xl font-bold text-[#173D2D]">Needs your attention</h2>
+          <p className="text-sm text-slate-500">The five most urgent items in each group.</p>
+        </div>
 
-            <SummaryCard
-              title="Expired Batches"
-              value={loading ? "—" : expiredBatches}
-              description="Batches that have expired"
-              styles={cardStyles.expired}
-            />
-          </div>
-        </section>
+        <div className="grid grid-cols-1 gap-5 xl:grid-cols-3">
+          <AlertPanel
+            title="Out of stock"
+            subtitle="Medicines you can't sell right now"
+            icon={PackageX}
+            tone="red"
+            count={data.out?.count ?? 0}
+            loading={loading}
+            rows={outRows}
+            emptyText="Every medicine is in stock."
+          />
+          <AlertPanel
+            title="Expiring soon"
+            subtitle="Within the next 30 days"
+            icon={Clock3}
+            tone="orange"
+            count={data.soon?.count ?? 0}
+            loading={loading}
+            rows={soonRows}
+            emptyText="Nothing is about to expire."
+          />
+          <AlertPanel
+            title="Expired batches"
+            subtitle="Still on the shelf, remove them"
+            icon={CircleAlert}
+            tone="slate"
+            count={data.expired?.count ?? 0}
+            loading={loading}
+            rows={expiredRows}
+            emptyText="No expired stock on the shelf."
+          />
+        </div>
+      </section>
 
-        {/* Quick Actions */}
-        <section className="rounded-2xl border border-[#E8E8DF] bg-white p-5 shadow-[0_3px_12px_rgba(23,61,45,0.04)] sm:p-7">
-          <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-end">
-            <div>
-              <p className="text-xs font-bold uppercase tracking-[0.16em] text-[#287451]">
-                Shortcuts
-              </p>
-              <h2 className="mt-1 text-xl font-bold tracking-tight text-[#173D2D]">
-                Quick Actions
-              </h2>
-              <p className="mt-1 text-sm text-slate-500">
-                Jump directly to the sections you use most.
-              </p>
-            </div>
-          </div>
+      {/* Quick actions */}
+      <section>
+        <h2 className="mb-4 text-xl font-bold text-[#173D2D]">Quick actions</h2>
 
-          <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-            {quickActions.map((item) => {
-              const Icon = item.icon;
-
-              return (
-                <NavLink
-                  key={item.path}
-                  to={item.path}
-                  className="group flex items-center justify-between gap-3 rounded-xl border border-[#E8E8DF] bg-[#FCFCF8] px-4 py-4 transition duration-200 hover:border-[#B8D8BE] hover:bg-[#F0F8F0] hover:shadow-sm"
-                >
-                  <span className="flex min-w-0 items-center gap-3">
-                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#E7F5E9] text-[#287451] transition group-hover:bg-[#287451] group-hover:text-white">
-                      <Icon size={19} />
-                    </span>
-
-                    <span className="text-sm font-semibold text-slate-700 transition group-hover:text-[#173D2D]">
-                      {item.label}
-                    </span>
-                  </span>
-
-                  <ArrowUpRight
-                    size={17}
-                    className="shrink-0 text-slate-400 transition group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-[#287451]"
-                  />
-                </NavLink>
-              );
-            })}
-          </div>
-        </section>
-      </main>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          {quickActions.map(({ label, hint, path, icon: Icon, primary }) => (
+            <NavLink
+              key={path}
+              to={path}
+              className={`group flex items-center gap-4 rounded-2xl border p-4 transition duration-200 hover:-translate-y-0.5 hover:shadow-md ${
+                primary
+                  ? "border-[#287451] bg-[#287451] text-white"
+                  : "border-[#E3E8DD] bg-white text-[#173D2D]"
+              }`}
+            >
+              <span
+                className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${
+                  primary ? "bg-white/15" : "bg-[#E7F5E9] text-[#287451]"
+                }`}
+              >
+                <Icon size={20} />
+              </span>
+              <span className="min-w-0">
+                <span className="block font-semibold">{label}</span>
+                <span className={`block text-xs ${primary ? "text-green-100/80" : "text-slate-500"}`}>{hint}</span>
+              </span>
+              <ArrowRight
+                size={17}
+                className={`ml-auto shrink-0 transition group-hover:translate-x-0.5 ${primary ? "text-white" : "text-slate-400"}`}
+              />
+            </NavLink>
+          ))}
+        </div>
+      </section>
     </div>
   );
 }

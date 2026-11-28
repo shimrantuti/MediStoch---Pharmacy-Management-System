@@ -11,9 +11,9 @@ function Suppliers() {
   const [success, setSuccess] = useState("");
 
   const [form, setForm] = useState({
-    supplier_name: "",
+    sup_name: "",
     contact_person: "",
-    phone: "",
+    phone_no: "",
     email: "",
     address: "",
   });
@@ -50,9 +50,9 @@ function Suppliers() {
       await api.post("/inventory/supplier/", form);
       setSuccess("Supplier added successfully.");
       setForm({
-        supplier_name: "",
+        sup_name: "",
         contact_person: "",
-        phone: "",
+        phone_no: "",
         email: "",
         address: "",
       });
@@ -70,9 +70,9 @@ function Suppliers() {
 
   const filteredSuppliers = suppliers.filter((supplier) =>
     [
-      supplier.supplier_name,
+      supplier.sup_name,
       supplier.contact_person,
-      supplier.phone,
+      supplier.phone_no,
       supplier.email,
     ]
       .filter(Boolean)
@@ -128,9 +128,9 @@ function Suppliers() {
 
             <div className="grid gap-4 sm:grid-cols-2">
               {[
-                ["supplier_name", "Supplier name", "text"],
+                ["sup_name", "Supplier name", "text"],
                 ["contact_person", "Contact person", "text"],
-                ["phone", "Phone", "tel"],
+                ["phone_no", "Phone", "tel"],
                 ["email", "Email", "email"],
               ].map(([name, label, type]) => (
                 <div key={name}>
@@ -142,7 +142,7 @@ function Suppliers() {
                     type={type}
                     value={form[name]}
                     onChange={handleChange}
-                    required={name === "supplier_name"}
+                    required={["sup_name", "contact_person", "phone_no", "address"].includes(name)}
                     className="w-full rounded-xl border border-slate-200 px-4 py-3 outline-none focus:border-[#246B62]"
                   />
                 </div>
@@ -209,13 +209,13 @@ function Suppliers() {
                       className="border-b border-slate-50 hover:bg-[#F8FBFA]"
                     >
                       <td className="px-4 py-4 font-semibold text-slate-800">
-                        {supplier.supplier_name || supplier.name || "—"}
+                        {supplier.sup_name || "—"}
                       </td>
                       <td className="px-4 py-4 text-slate-600">
                         {supplier.contact_person || "—"}
                       </td>
                       <td className="px-4 py-4 text-slate-600">
-                        {supplier.phone || "—"}
+                        {supplier.phone_no || "—"}
                       </td>
                       <td className="px-4 py-4 text-slate-600">
                         {supplier.email || "—"}

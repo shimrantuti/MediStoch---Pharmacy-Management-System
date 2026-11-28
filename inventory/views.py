@@ -1,80 +1,227 @@
-from django.shortcuts import render
-from django.http import JsonResponse
-from rest_framework import viewsets
-from inventory import serializer
-from inventory.serializer import CategorySerializer
-from inventory.serializer import MedicineSerializer
-from inventory.serializer import SupplierSerializer,PurchaseOrderSerializer,PurchaseInvoiceSerializer
-from inventory.serializer import BatchSerializer,OrderSerializer,OrderItemSerializer
-from inventory.models import Category
-from  inventory.models import Medicine
-from  inventory.models import Supplier,PurchaseOrder,PurchaseInvoice
-from  inventory.models import Batch,Order,SalesOrderItem,PurchaseInvoice
-from rest_framework.permissions import IsAuthenticated
+from datetime import timedelta
+
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import IntegrityError, transaction
+from django.db.models import F, ProtectedError, Q, RestrictedError, Sum
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
+from rest_framework import serializers as drf_serializers
+from rest_framework import status, viewsets
+from rest_framework.decorators import action
+from rest_framework.filters import SearchFilter
+from rest_framework.response import Response
+from rest_framework_simplejwt.views import TokenObtainPairView
+
+from inventory.models import (
+    Batch,
+    Category,
+    Medicine,
+    Order,
+    PurchaseInvoice,
+    PurchaseOrder,
+    SalesOrderItem,
+    Supplier,
+)
 from inventory.permissions import (
     IsAdmin,
-    IsAdminOrSellerReadOnly,
+    IsAdminBatchDispose,
     IsAdminOrSellerOrder,
     IsAdminOrSellerOrderItem,
-    IsAdminBatchDispose,
+    IsAdminOrSellerReadOnly,
 )
-from django.db.models import F
-from django.db import transaction
-from rest_framework.response import Response
-from rest_framework import status, viewsets
-from rest_framework.filters import SearchFilter
-from django.utils import timezone
-from rest_framework.decorators import action
-from django.db.models import Sum , Q
-from datetime import timedelta
-from django.db import transaction
-from rest_framework.response import Response
-from rest_framework import status
+from inventory.serializer import (
+    BatchSerializer,
+    CategorySerializer,
+    CustomTokenObtainPairSerializer,
+    MedicineSerializer,
+    OrderItemSerializer,
+    OrderSerializer,
+    PurchaseInvoiceSerializer,
+    PurchaseOrderSerializer,
+    ReceiveStockSerializer,
+    SupplierSerializer,
+)
 
-# Create your views here.
-class CategoryView(viewsets.ModelViewSet):
-    queryset=Category.objects.all()
-    serializer_class=CategorySerializer
+
+# =========================================
+# HELPERS
+# =========================================
+def _to_drf_error(exc):
+    """Turn a model-level ValidationError into a proper HTTP 400."""
+    if hasattr(exc, "error_dict"):
+        return drf_serializers.ValidationError(exc.message_dict)
+    return drf_serializers.ValidationError(exc.messages)
+
+
+def _conflict(message):
+    return Response({"error": message}, status=status.HTTP_409_CONFLICT)
+
+
+class ConflictOnProtectedDeleteMixin:
+    """Return 409 instead of a 500 when a row is still referenced elsewhere."""
+
+    def destroy(self, request, *args, **kwargs):
+        try:
+            return super().destroy(request, *args, **kwargs)
+        except (ProtectedError, RestrictedError):
+            return _conflict(
+                "This record is referenced by other records and cannot be deleted."
+            )
+
+
+# =========================================
+# AUTH
+# =========================================
+class CustomTokenObtainPairView(TokenObtainPairView):
+    serializer_class = CustomTokenObtainPairSerializer
+
+
+# =========================================
+# MASTER DATA
+# =========================================
+class CategoryView(ConflictOnProtectedDeleteMixin, viewsets.ModelViewSet):
+    queryset = Category.objects.all().order_by("id")
+    serializer_class = CategorySerializer
     permission_classes = [IsAdminOrSellerReadOnly]
-     
-class MedicineView(viewsets.ModelViewSet):
-    queryset=Medicine.objects.all()
-    serializer_class=MedicineSerializer
+
+    def destroy(self, request, *args, **kwargs):
+        if self.get_object().medicine_set.exists():
+            return _conflict("Category still has medicines and cannot be deleted.")
+        return super().destroy(request, *args, **kwargs)
+
+
+class MedicineView(ConflictOnProtectedDeleteMixin, viewsets.ModelViewSet):
+    queryset = Medicine.objects.all().order_by("id")
+    serializer_class = MedicineSerializer
     permission_classes = [IsAdminOrSellerReadOnly]
 
     filter_backends = [SearchFilter]
     search_fields = ["medicine_name"]
 
-class SupplierView(viewsets.ModelViewSet):
-    queryset=Supplier.objects.all()
-    serializer_class=SupplierSerializer
+
+class SupplierView(ConflictOnProtectedDeleteMixin, viewsets.ModelViewSet):
+    queryset = Supplier.objects.all().order_by("id")
+    serializer_class = SupplierSerializer
     permission_classes = [IsAdmin]
 
-
-class PurchaseOrderView(viewsets.ModelViewSet) :
-      queryset=PurchaseOrder.objects.all()
-      serializer_class=PurchaseOrderSerializer
-      permission_classes = [IsAdmin]
-
-
-class PurchaseInvoiceView(viewsets.ModelViewSet) :
-      queryset=PurchaseInvoice.objects.all()
-      serializer_class=PurchaseInvoiceSerializer
-      permission_classes = [IsAdmin]
+    def destroy(self, request, *args, **kwargs):
+        # The schema cascades Supplier -> PurchaseOrder -> Invoice -> Batch,
+        # so deleting a supplier with history would silently wipe stock.
+        if self.get_object().purchaseorder_set.exists():
+            return _conflict("Supplier has purchase history and cannot be deleted.")
+        return super().destroy(request, *args, **kwargs)
 
 
-class BatchView(viewsets.ModelViewSet):
-    queryset=Batch.objects.all()
-    serializer_class=BatchSerializer
+class PurchaseOrderView(ConflictOnProtectedDeleteMixin, viewsets.ModelViewSet):
+    queryset = PurchaseOrder.objects.all().order_by("id")
+    serializer_class = PurchaseOrderSerializer
+    permission_classes = [IsAdmin]
+
+    def destroy(self, request, *args, **kwargs):
+        if self.get_object().purchaseinvoice_set.exists():
+            return _conflict("Purchase order already has invoices and cannot be deleted.")
+        return super().destroy(request, *args, **kwargs)
+
+    # =========================================
+    # RECEIVE STOCK  (purchase order -> invoice + batch)
+    # =========================================
+    @action(detail=True, methods=["post"])
+    def receive(self, request, pk=None):
+        serializer = ReceiveStockSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        try:
+            with transaction.atomic():
+                order = get_object_or_404(
+                    PurchaseOrder.objects.select_for_update(), pk=pk
+                )
+
+                if order.status.upper() == "COMPLETED":
+                    return Response(
+                        {"error": "This purchase order has already been received."},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+
+                medicine = Medicine.objects.filter(
+                    medicine_name=order.medicine_name
+                ).first()
+
+                if medicine is None:
+                    return Response(
+                        {"error": f'Medicine "{order.medicine_name}" does not exist. '
+                                  "Add it under Medicines first."},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+
+                invoice = PurchaseInvoice.objects.create(
+                    purchase_order_item=order,
+                    invoice_no=data["invoice_no"],
+                    received_date=data["received_date"],
+                    total_amount=data["total_amount"],
+                )
+
+                batch = Batch.objects.create(
+                    batch_no=data["batch_no"],
+                    manufacture_date=data["manufacture_date"],
+                    expiry_date=data["expiry_date"],
+                    initial_quantity=data["quantity"],
+                    current_quantity=data["quantity"],
+                    purchase_price=data["purchase_price"],
+                    mrp=data["mrp"],
+                    medicine=medicine,
+                    purchaseOrder=invoice,
+                )
+
+                order.status = "COMPLETED"
+                order.save(update_fields=["status"])
+
+        except IntegrityError:
+            # e.g. two people used the same batch/invoice number at once
+            return Response(
+                {"error": "Invoice number or batch number already exists."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        return Response(
+            {
+                "message": "Stock received.",
+                "purchase_order": order.id,
+                "invoice_id": invoice.id,
+                "batch_id": batch.id,
+                "batch_no": batch.batch_no,
+                "medicine": medicine.medicine_name,
+                "quantity": batch.current_quantity,
+            },
+            status=status.HTTP_201_CREATED
+        )
+
+
+class PurchaseInvoiceView(ConflictOnProtectedDeleteMixin, viewsets.ModelViewSet):
+    queryset = PurchaseInvoice.objects.all().order_by("id")
+    serializer_class = PurchaseInvoiceSerializer
+    permission_classes = [IsAdmin]
+
+    def destroy(self, request, *args, **kwargs):
+        if self.get_object().batch_set.exists():
+            return _conflict("Invoice has stock batches and cannot be deleted.")
+        return super().destroy(request, *args, **kwargs)
+
+
+# =========================================
+# BATCHES
+# =========================================
+class BatchView(ConflictOnProtectedDeleteMixin, viewsets.ModelViewSet):
+    queryset = Batch.objects.select_related("medicine")
+    serializer_class = BatchSerializer
     permission_classes = [IsAdminOrSellerReadOnly]
 
-
     def get_permissions(self):
-      if self.action == "dispose":
-          return [IsAdminBatchDispose()]
+        if self.action == "dispose":
+            return [IsAdminBatchDispose()]
 
-      return super().get_permissions()
-    
+        return super().get_permissions()
+
     def get_queryset(self):
         queryset = super().get_queryset()
 
@@ -84,14 +231,15 @@ class BatchView(viewsets.ModelViewSet):
             queryset = queryset.filter(
                 medicine_id=medicine_id,
                 current_quantity__gt=0,
-                expiry_date__gt=timezone.now().date(),
-                
-            ).order_by("expiry_date")
+                expiry_date__gt=timezone.localdate(),
+                inventory_status="ACTIVE",
+            ).order_by("expiry_date", "id")
 
         return queryset
+
     @action(detail=False, methods=["get"])
     def out_of_stock(self, request):
-        today = timezone.now().date()
+        today = timezone.localdate()
 
         medicines = (
             Medicine.objects
@@ -100,7 +248,8 @@ class BatchView(viewsets.ModelViewSet):
                     "batch__current_quantity",
                     filter=Q(
                         batch__current_quantity__gt=0,
-                        batch__expiry_date__gt=today
+                        batch__expiry_date__gt=today,
+                        batch__inventory_status="ACTIVE",
                     )
                 )
             )
@@ -126,7 +275,7 @@ class BatchView(viewsets.ModelViewSet):
 
     @action(detail=False, methods=["get"])
     def expiring_soon(self, request):
-        today = timezone.now().date()
+        today = timezone.localdate()
         expiry_limit = today + timedelta(days=30)
 
         batches = (
@@ -134,7 +283,8 @@ class BatchView(viewsets.ModelViewSet):
             .filter(
                 current_quantity__gt=0,
                 expiry_date__gt=today,
-                expiry_date__lte=expiry_limit
+                expiry_date__lte=expiry_limit,
+                inventory_status="ACTIVE",
             )
             .select_related("medicine")
             .order_by("expiry_date", "id")
@@ -146,10 +296,9 @@ class BatchView(viewsets.ModelViewSet):
 
         return self.get_paginated_response(serializer.data)
 
-
     @action(detail=False, methods=["get"])
     def expired(self, request):
-        today = timezone.now().date()
+        today = timezone.localdate()
 
         batches = (
             Batch.objects
@@ -170,36 +319,31 @@ class BatchView(viewsets.ModelViewSet):
 
     @action(detail=True, methods=["post"])
     def dispose(self, request, pk=None):
-        batch = self.get_object()
+        with transaction.atomic():
+            batch = get_object_or_404(Batch.objects.select_for_update(), pk=pk)
 
-        today = timezone.now().date()
+            today = timezone.localdate()
 
-        if batch.expiry_date >= today:
-            return Response(
-                {
-                    "error": "Only expired batches can be removed from inventory."
-                },
-                status=status.HTTP_400_BAD_REQUEST
-            )
+            if batch.expiry_date >= today:
+                return Response(
+                    {"error": "Only expired batches can be removed from inventory."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
 
-        if batch.current_quantity <= 0:
-            return Response(
-                {
-                    "error": "This batch has no remaining stock."
-                },
-                status=status.HTTP_400_BAD_REQUEST
-            )
+            if batch.current_quantity <= 0:
+                return Response(
+                    {"error": "This batch has no remaining stock."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
 
-        if batch.inventory_status == "DISPOSED":
-            return Response(
-                {
-                    "error": "This batch has already been removed from inventory."
-                },
-                status=status.HTTP_400_BAD_REQUEST
-            )
+            if batch.inventory_status == "DISPOSED":
+                return Response(
+                    {"error": "This batch has already been removed from inventory."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
 
-        batch.inventory_status = "DISPOSED"
-        batch.save(update_fields=["inventory_status"])
+            batch.inventory_status = "DISPOSED"
+            batch.save(update_fields=["inventory_status"])
 
         return Response(
             {
@@ -210,16 +354,19 @@ class BatchView(viewsets.ModelViewSet):
             },
             status=status.HTTP_200_OK
         )
-    
 
+
+# =========================================
+# ORDERS
+# =========================================
 class OrderView(viewsets.ModelViewSet):
 
-    queryset = Order.objects.all()
+    queryset = Order.objects.all().order_by("id")
     serializer_class = OrderSerializer
     permission_classes = [IsAdminOrSellerOrder]
 
     # =========================================
-    # ADD MEDICINE
+    # ADD MEDICINE  (FEFO allocation)
     # =========================================
     @action(detail=True, methods=["post"])
     def add_medicine(self, request, pk=None):
@@ -228,135 +375,141 @@ class OrderView(viewsets.ModelViewSet):
         starting_batch_id = request.data.get("starting_batch")
         quantity = request.data.get("quantity")
 
-        with transaction.atomic():
-
-            order = (
-                Order.objects
-                .select_for_update()
-                .get(pk=pk)
+        if not medicine_id or not starting_batch_id or quantity is None:
+            return Response(
+                {"error": "medicine, starting_batch and quantity are required."},
+                status=status.HTTP_400_BAD_REQUEST
             )
 
-            if order.status != "DRAFT":
-                return Response(
-                    {"error": "Medicine can only be added to a DRAFT order."},
-                    status=status.HTTP_400_BAD_REQUEST
+        try:
+            medicine_id = int(medicine_id)
+            starting_batch_id = int(starting_batch_id)
+            quantity = int(quantity)
+        except (TypeError, ValueError):
+            return Response(
+                {"error": "medicine, starting_batch and quantity must be valid numbers."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        if quantity <= 0:
+            return Response(
+                {"error": "Quantity must be greater than 0."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        try:
+            with transaction.atomic():
+
+                order = get_object_or_404(
+                    Order.objects.select_for_update(),
+                    pk=pk
                 )
 
-            if not medicine_id or not starting_batch_id or quantity is None:
-                return Response(
-                    {
-                        "error": "medicine, starting_batch and quantity are required."
-                    },
-                    status=status.HTTP_400_BAD_REQUEST
-                )
+                if order.status != "DRAFT":
+                    return Response(
+                        {"error": "Medicine can only be added to a DRAFT order."},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
 
-            try:
-                quantity = int(quantity)
-            except (TypeError, ValueError):
-                return Response(
-                    {"error": "Quantity must be a valid number."},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
+                today = timezone.localdate()
 
-            if quantity <= 0:
-                return Response(
-                    {"error": "Quantity must be greater than 0."},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-
-            today = timezone.now().date()
-
-            # Selected batch
-            try:
-                starting_batch = (
+                # Lock every batch of this medicine in ascending-id order.
+                # (One consistent lock order across the app => no deadlocks.)
+                medicine_batches = list(
                     Batch.objects
                     .select_for_update()
-                    .get(
-                        pk=starting_batch_id,
-                        medicine_id=medicine_id
+                    .filter(medicine_id=medicine_id)
+                    .order_by("id")
+                )
+
+                starting_batch = next(
+                    (b for b in medicine_batches if b.pk == starting_batch_id),
+                    None
+                )
+
+                if starting_batch is None:
+                    return Response(
+                        {"error": "Selected batch does not belong to this medicine."},
+                        status=status.HTTP_400_BAD_REQUEST
                     )
+
+                if starting_batch.inventory_status != "ACTIVE":
+                    return Response(
+                        {"error": "This batch has been removed from inventory."},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+
+                if starting_batch.expiry_date <= today:
+                    return Response(
+                        {"error": "This batch has already expired."},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+
+                # Selected batch + later valid batches, earliest expiry first
+                batches = sorted(
+                    (
+                        b for b in medicine_batches
+                        if b.inventory_status == "ACTIVE"
+                        and b.current_quantity > 0
+                        and b.expiry_date > today
+                        and b.expiry_date >= starting_batch.expiry_date
+                    ),
+                    key=lambda b: (b.expiry_date, b.pk)
                 )
 
-            except Batch.DoesNotExist:
-                return Response(
-                    {
-                        "error": "Selected batch does not belong to this medicine."
-                    },
-                    status=status.HTTP_400_BAD_REQUEST
-                )
+                available_stock = sum(b.current_quantity for b in batches)
 
-            if starting_batch.expiry_date <= today:
-                return Response(
-                    {"error": "This batch has already expired."},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
+                if available_stock < quantity:
+                    return Response(
+                        {
+                            "error": (
+                                f"Only {available_stock} items available "
+                                "from the selected batch onward."
+                            ),
+                            "available_quantity": available_stock,
+                            "requested_quantity": quantity
+                        },
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
 
-            # Selected batch + later valid batches
-            batches = list(
-                Batch.objects
-                .select_for_update()
-                .filter(
-                    medicine_id=medicine_id,
-                    expiry_date__gt=today,
-                    current_quantity__gt=0,
-                    expiry_date__gte=starting_batch.expiry_date,
-                    inventory_status="ACTIVE"
-                )
-                .order_by("expiry_date", "id")
+                remaining = quantity
+                allocated_items = []
+
+                # FEFO allocation
+                for batch in batches:
+
+                    if remaining == 0:
+                        break
+
+                    quantity_from_batch = min(remaining, batch.current_quantity)
+
+                    item = SalesOrderItem(
+                        order=order,
+                        batch=batch,
+                        quantity=quantity_from_batch,
+                        price_at_sale=batch.mrp
+                    )
+
+                    # Model save() re-validates and deducts stock atomically
+                    item.save()
+
+                    allocated_items.append({
+                        "item_id": item.id,
+                        "batch_id": batch.id,
+                        "batch_no": batch.batch_no,
+                        "quantity": quantity_from_batch,
+                        "expiry_date": batch.expiry_date,
+                        "price_at_sale": item.price_at_sale
+                    })
+
+                    remaining -= quantity_from_batch
+
+        except DjangoValidationError as exc:
+            # Raised inside atomic(): everything allocated so far is rolled back.
+            return Response(
+                {"error": " ".join(exc.messages)},
+                status=status.HTTP_400_BAD_REQUEST
             )
-
-            available_stock = sum(
-                batch.current_quantity
-                for batch in batches
-            )
-
-            if available_stock < quantity:
-                return Response(
-                    {
-                        "error": (
-                            f"Only {available_stock} items available "
-                            "from the selected batch onward."
-                        ),
-                        "available_quantity": available_stock,
-                        "requested_quantity": quantity
-                    },
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-
-            remaining = quantity
-            allocated_items = []
-
-            # FEFO allocation
-            for batch in batches:
-
-                if remaining == 0:
-                    break
-
-                quantity_from_batch = min(
-                    remaining,
-                    batch.current_quantity
-                )
-
-                item = SalesOrderItem(
-                    order=order,
-                    batch=batch,
-                    quantity=quantity_from_batch,
-                    price_at_sale=batch.mrp
-                )
-
-                # Existing model save deducts stock
-                item.save()
-
-                allocated_items.append({
-                    "item_id": item.id,
-                    "batch_id": batch.id,
-                    "batch_no": batch.batch_no,
-                    "quantity": quantity_from_batch,
-                    "expiry_date": batch.expiry_date,
-                    "price_at_sale": item.price_at_sale
-                })
-
-                remaining -= quantity_from_batch
 
         return Response(
             {
@@ -376,17 +529,14 @@ class OrderView(viewsets.ModelViewSet):
 
         with transaction.atomic():
 
-            order = (
-                Order.objects
-                .select_for_update()
-                .get(pk=pk)
+            order = get_object_or_404(
+                Order.objects.select_for_update(),
+                pk=pk
             )
 
             if order.status != "DRAFT":
                 return Response(
-                    {
-                        "error": "Only DRAFT orders can be cancelled."
-                    },
+                    {"error": "Only DRAFT orders can be cancelled."},
                     status=status.HTTP_400_BAD_REQUEST
                 )
 
@@ -397,23 +547,17 @@ class OrderView(viewsets.ModelViewSet):
                 .filter(order=order)
             )
 
-            # Lock related batches in consistent order
-            batch_ids = sorted({
-                item.batch_id
-                for item in items
-            })
+            # Lock related batches in consistent (ascending id) order
+            batch_ids = sorted({item.batch_id for item in items})
 
-            batches = {
-                batch.id: batch
-                for batch in (
-                    Batch.objects
-                    .select_for_update()
-                    .filter(pk__in=batch_ids)
-                    .order_by("id")
-                )
-            }
+            list(
+                Batch.objects
+                .select_for_update()
+                .filter(pk__in=batch_ids)
+                .order_by("id")
+            )
 
-            # Restore stock WITHOUT deleting order items
+            # Restore stock WITHOUT deleting order items (keeps the audit trail)
             for item in items:
 
                 Batch.objects.filter(
@@ -422,12 +566,8 @@ class OrderView(viewsets.ModelViewSet):
                     current_quantity=F("current_quantity") + item.quantity
                 )
 
-            # Update order status
             order.status = "CANCELLED"
-
-            order.save(
-                update_fields=["status"]
-            )
+            order.save(update_fields=["status"])
 
         return Response(
             {
@@ -447,8 +587,9 @@ class OrderView(viewsets.ModelViewSet):
         )
 
     # =========================================
-    # PREVENT PATCH/PUT CANCELLATION
+    # UPDATE (PUT / PATCH)
     # =========================================
+    # DRF's partial_update() calls update(), so overriding update() covers both.
     def update(self, request, *args, **kwargs):
 
         if request.data.get("status") == "CANCELLED":
@@ -462,26 +603,19 @@ class OrderView(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        return super().update(request, *args, **kwargs)
-
-    def partial_update(self, request, *args, **kwargs):
-
-        if request.data.get("status") == "CANCELLED":
-            return Response(
-                {
-                    "error": (
-                        "Use cancel_order endpoint to cancel "
-                        "and restore stock."
-                    )
-                },
-                status=status.HTTP_400_BAD_REQUEST
+        # Lock the row first so completing an order cannot race with a
+        # simultaneous cancel_order / add_medicine on the same order.
+        with transaction.atomic():
+            get_object_or_404(
+                Order.objects.select_for_update(),
+                pk=kwargs["pk"]
             )
 
-        return super().partial_update(request, *args, **kwargs)
+            return super().update(request, *args, **kwargs)
 
 
 class SalesOrderItemView(viewsets.ModelViewSet):
-    queryset = SalesOrderItem.objects.all()
+    queryset = SalesOrderItem.objects.all().order_by("id")
     serializer_class = OrderItemSerializer
     permission_classes = [IsAdminOrSellerOrderItem]
 
@@ -495,3 +629,22 @@ class SalesOrderItemView(viewsets.ModelViewSet):
             )
 
         return super().partial_update(request, *args, **kwargs)
+
+    # Business rules live on the model; surface them as HTTP 400, not 500.
+    def perform_create(self, serializer):
+        try:
+            serializer.save()
+        except DjangoValidationError as exc:
+            raise _to_drf_error(exc)
+
+    def perform_update(self, serializer):
+        try:
+            serializer.save()
+        except DjangoValidationError as exc:
+            raise _to_drf_error(exc)
+
+    def perform_destroy(self, instance):
+        try:
+            instance.delete()
+        except DjangoValidationError as exc:
+            raise _to_drf_error(exc)

@@ -69,9 +69,15 @@ class SalesOrderItemInline(admin.TabularInline):
 
 @admin.register(Order)
 class OrderAdmin(admin.ModelAdmin):
-    list_display=['customer_name','phone_no','timestamp','total_amount']
+    list_display=['customer_name','phone_no','timestamp','status','total_amount']
+    list_filter=['status']
     readonly_fields=['total_amount']
     inlines=[SalesOrderItemInline]
+
+    def has_delete_permission(self, request, obj=None):
+        # Orders are financial records: cancel them (which restores stock)
+        # instead of deleting. A cascade delete would skip the stock refund.
+        return False
 
 
 

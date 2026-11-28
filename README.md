@@ -1,157 +1,157 @@
 ## PHARMACY-MANAGEMENT-SYSTEM
 
-
 ![Python](https://img.shields.io/badge/python-3.13-blue?logo=python&logoColor=white)
 ![Django](https://img.shields.io/badge/django-6.0-green?logo=django&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/postgresql-16-blue?logo=postgresql&logoColor=white)
+![React](https://img.shields.io/badge/react-vite-61dafb?logo=react&logoColor=white)
 ![License](https://img.shields.io/badge/license-MIT-yellow)
-![GitHub stars](https://img.shields.io/github/stars/shimrantuti/Pharmacy-Management-System?style=social)
 
-. A real-world pharmacy workflow simulation built with Django & DRF.
+A full-stack pharmacy inventory and billing system. **Django REST Framework + JWT** backend, **React (Vite, Tailwind)** frontend, **PostgreSQL** database.
 
-. This project simulates a real‑world pharmacy workflow, built to strengthen my backend and database design skills.
-  
-. It handles everything from adding medicines to tracking batches, handling low stock status and processing customer         orders.
-
----
-
+Its core problem is selling stock safely: every sale must come from batches that are not expired, the earliest-expiring stock must go first, and stock levels must stay correct when orders are edited or cancelled.
 
 ### Database Schema Design
 
 ![ER Diagram](https://github.com/user-attachments/assets/68c89bd8-0149-44c8-a54e-d4c627939ac1)
 
-👉 [View interactiveDatabase Schema Design here](https://dbdiagram.io/d/69c2eeeefb2db18e3bf62206)
-
-
-
-##  Key Features
-
-###  Inventory Management
-
-. Manage medicines with categories and detailed descriptions
-
-. Track **multiple batches per medicine**
-
-. Monitor **expiry dates** to prevent selling expired stock
-
-###  Smart Stock Handling
-
-. Automatic **stock deduction** when an order is placed.
-
-. Real-time **current quantity tracking**.
-
-. Batch-wise stock management for better accuracy.
-
-###  Order & Billing System
-
-. Create customer orders with multiple medicines.
-
-. Supports **multiple batches for the same medicine**.
-
-. Stores **price at the time of sale** for accurate billing.
-
-###  Supplier & Purchase Management
-
-. Manage suppliers and their details.
-
-. Track purchase orders linked to batches.
-
-. Maintain complete **purchase history**.
-
-###  Advanced Admin Panel
-
-. Powerful Django Admin interface.
-
-. Integrated **TabularInline** for handling multiple items in a single order.
-
-. Perform CRUD operations easily without writing SQL.
+👉 [View interactive Database Schema Design here](https://dbdiagram.io/d/69c2eeeefb2db18e3bf62206)
 
 ---
 
-### Low Stock Alert
+## Key Features
 
-. Instant Visibility: Use of emojis (✅, ⚠️, ❌) allows for a quick "at-a-glance" check of inventory levels.
+- **Batch-level inventory** with expiry dates, MRP and purchase price per batch.
+- **FEFO sales (First-Expire-First-Out):** selling a quantity automatically allocates it across batches, earliest expiry first, starting from the batch the seller picked.
+- **Safe stock handling:** stock is deducted and restored inside database transactions; a `CHECK` constraint makes negative stock impossible at the database level.
+- **Order lifecycle:** `DRAFT -> COMPLETED` or `DRAFT -> CANCELLED`. Cancelling restores stock; completed and cancelled orders are frozen.
+- **Price snapshot:** each sale item stores `price_at_sale`, so later MRP changes never alter old bills. The server sets it; clients cannot.
+- **Expiry management:** expiring-soon (30 days), expired and out-of-stock reports; admins can remove expired batches from sellable inventory (`DISPOSED`).
+- **Role-based access (JWT):** `ADMIN` has full access, `SELLER` can sell and read stock. Roles are enforced on the server and mirrored in the JWT so the UI can adapt.
+- **Stock-in from the UI:** create a purchase order with a supplier, then **Receive Stock** records the supplier invoice and creates the stock batch in one transaction.
+- **Django admin** for back-office work.
 
-. Proactive Ordering: The Low Stock Alert (⚠️) ensures you restock before a medicine completely runs out.
+## Design decisions worth knowing
 
-. Automated Safety: It automatically hides expired batches, ensuring only safe-to-sell stock is shown.
+| Topic | Decision |
+|---|---|
+| Concurrency | Rows are locked with `select_for_update()` in one fixed order (Order -> Batches by id) so concurrent sales can't oversell or deadlock. Stock is changed with `F()` expressions, not read-modify-write. |
+| Server is the source of truth | `total_amount`, `price_at_sale` and order status transitions can't be set through the API; they are computed or validated server-side. |
+| Business rules live on the model | `SalesOrderItem.save()/delete()` enforce draft-only edits, expiry and stock checks, so the REST API and the Django admin follow the same rules. |
+| Dates | Expiry uses the pharmacy's local date (`TIME_ZONE=Asia/Kolkata`, `timezone.localdate()`), not UTC. |
+| Safe deletes | Records that would cascade-delete stock history (suppliers with purchases, invoices with batches...) return `409 Conflict`. Orders are cancelled, never deleted. |
+| Config | All environment-specific values come from environment variables; `DATABASE_URL` selects PostgreSQL, otherwise SQLite is used for quick local runs. |
 
-. Zero Manual Work: The status updates itself in real-time, removing the risk of human calculation errors.
+## Tech Stack
 
-. Better Customer Service: Staff can instantly see what is Out of Stock (❌), preventing them from promising unavailable    items.
-
-
-
-##  Tech Stack
-
-. **Backend:** Django, Django REST Framework.
-
-. **Database:** SQLite (can be upgraded to PostgreSQL).
-
-. **Language:** Python.
-
-. **Admin UI:** Django Admin Panel.
+- **Backend:** Python 3.13, Django 6, Django REST Framework, SimpleJWT, django-cors-headers
+- **Database:** PostgreSQL (SQLite fallback for local development)
+- **Frontend:** React, Vite, Tailwind CSS, Axios
+- **Deployment:** Gunicorn, WhiteNoise, Render blueprint (`render.yaml`)
 
 ---
 
-## ⚙️ Installation & Setup
+## Local setup
 
-### 1 Clone the repository
+### 1. Backend
 
 ```bash
 git clone https://github.com/shimrantuti/Pharmacy-Management-System.git
 cd Pharmacy-Management-System
-```
 
-### 2️ Create virtual environment
-
-```bash
-python -m venv venv
-```
-
-### 3️ Activate virtual environment
-
-```bash
-# For Windows
-venv\Scripts\activate
-```
-
-### 4️ Install dependencies
-
-```bash
+python -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
+
+cp .env.example .env               # Windows: copy .env.example .env
 ```
 
-### 5️ Run migrations
+**Option A, SQLite (quickest):** leave `DATABASE_URL` commented out in `.env`.
+
+**Option B, PostgreSQL (matches production):**
 
 ```bash
-python manage.py makemigrations
-python manage.py migrate
+docker compose up -d db
+# then uncomment DATABASE_URL in .env:
+# DATABASE_URL=postgresql://pharmacy:pharmacy@localhost:5432/pharmacy
 ```
 
-### 6️ Run server
-
 ```bash
+python manage.py migrate           # also creates the ADMIN and SELLER roles
+python manage.py createsuperuser
 python manage.py runserver
+```
+
+Create staff users in `http://127.0.0.1:8000/admin/` and add them to the **ADMIN** or **SELLER** group. (Superusers are treated as admins.)
+
+### 2. Frontend
+
+```bash
+cd frontend
+npm install
+npm run dev                        # http://localhost:5173
+```
+
+### 3. Tests
+
+```bash
+python manage.py test
+```
+
+The suite covers FEFO allocation, stock restore on cancel/edit/delete, expired and disposed batches, the order lifecycle, price/total tampering, role permissions, JWT role claims, and delete safety.
 
 ---
 
-##  Admin Access
+## API overview
 
-Create a superuser:
+All endpoints need `Authorization: Bearer <access token>`.
 
-```bash
-python manage.py createsuperuser
-```
+| Method & path | Who | Purpose |
+|---|---|---|
+| `POST /api/token/`, `POST /api/token/refresh/` | public | Login (token includes `role`) and refresh |
+| `/inventory/category/`, `/inventory/medicine/` | Admin write, Seller read | Master data (`?search=` on medicines) |
+| `/inventory/batch/?medicine=<id>` | Admin write, Seller read | Sellable batches in FEFO order |
+| `GET /inventory/batch/expiring_soon/`, `expired/`, `out_of_stock/` | Admin, Seller | Stock reports |
+| `POST /inventory/batch/<id>/dispose/` | Admin | Remove an expired batch from inventory |
+| `POST /inventory/order/` | Admin, Seller | Start a `DRAFT` order |
+| `POST /inventory/order/<id>/add_medicine/` | Admin, Seller | FEFO allocation of `{medicine, starting_batch, quantity}` |
+| `PATCH /inventory/order/<id>/` `{"status": "COMPLETED"}` | Admin, Seller | Complete the sale |
+| `POST /inventory/order/<id>/cancel_order/` | Admin, Seller | Cancel and restore stock |
+| `/inventory/SalesOrderItem/` | Admin, Seller | Edit or remove items of a draft order |
+| `/inventory/supplier/`, `purchaseOrder/`, `purchaseInvoice/` | Admin | Purchasing |
+| `POST /inventory/purchaseOrder/<id>/receive/` | Admin | Receive stock: creates the invoice and batch, completes the order |
 
-Then open:
+---
 
-```
-http://127.0.0.1:8000/admin/
-```
+## Deployment
 
+### Backend + PostgreSQL on Render
 
+1. Push the repo to GitHub, then in Render choose **New -> Blueprint** and select the repo. `render.yaml` provisions the web service and a PostgreSQL database and wires `DATABASE_URL` for you.
+2. Fill in the variables Render asks for:
+   - `CORS_ALLOWED_ORIGINS`: your frontend URL, e.g. `https://pharmacy.netlify.app`
+   - `CSRF_TRUSTED_ORIGINS`: the API's own URL, e.g. `https://pharmacy-api.onrender.com`
+   - `DJANGO_SUPERUSER_USERNAME`, `DJANGO_SUPERUSER_EMAIL`, `DJANGO_SUPERUSER_PASSWORD`
+3. `build.sh` installs dependencies, collects static files, runs migrations and creates the first admin.
 
-## 📷 Screenshots
+### Frontend (Netlify / Vercel / Cloudflare Pages)
+
+- Build command `npm run build`, publish directory `dist`, base directory `frontend`.
+- Set `VITE_API_URL` to your deployed API URL (no trailing slash).
+- `frontend/public/_redirects` makes React Router deep links work on Netlify.
+
+### Environment variables
+
+| Variable | Purpose |
+|---|---|
+| `DJANGO_SECRET_KEY` | Required when `DJANGO_DEBUG` is off |
+| `DJANGO_DEBUG` | `True` for local development only |
+| `DATABASE_URL` | `postgresql://USER:PASSWORD@HOST:PORT/DBNAME` (add `?sslmode=require` if your host needs it) |
+| `DJANGO_ALLOWED_HOSTS`, `CORS_ALLOWED_ORIGINS`, `CSRF_TRUSTED_ORIGINS` | Comma-separated lists |
+| `DJANGO_TIME_ZONE` | Defaults to `Asia/Kolkata` |
+
+---
+
+## Screenshots
 
 ### Admin Login
 ![Admin Login](https://github.com/user-attachments/assets/f0fb515a-d2af-4374-8705-5b9c3b338fec)
@@ -171,55 +171,14 @@ http://127.0.0.1:8000/admin/
 ### Purchase Detail Entry
 ![Purchase Detail](https://github.com/user-attachments/assets/1bfcf224-844c-49a3-b6cf-8a0a63eaa6f7)
 
-
-
-
-## Future Improvements
-
-. Working on making the Admin Dashboard even more user-friendly.
-
-. Plan to make low stock alert more effective
-
-. Plan to implement REST APIs using DRF for mobile and frontend integration.
-
-. JWT Authentication
-
-. Frontend integration (React)
-
-. Expiry notifications
-
-##  Project Highlights
-
-. Real-world **pharmacy workflow simulation**
-
-. Clean and normalized database design
-
-. Scalable backend using Django REST Framework
-
-
 ---
 
-🛠️TECH STACK AND SKILL
+## Known limitations / future work
 
-. Backend: Python , Django , Django REST Framework (DRF).
+- `PurchaseOrder.medicine_name` is a plain text field and each purchase order holds a single medicine; a proper `PurchaseOrderItem` table linked to `Medicine` would be the next schema improvement.
+- Add a concurrency test that fires simultaneous sales at one batch (it is only meaningful on PostgreSQL).
+- Returns/refunds, GST invoices and PDF bills.
 
-. Database: SQLite, ER Modeling, Database Normalization (1NF, 2NF, 3NF).
+## License
 
-. Frontend (Basics): HTML, CSS(Customizing Django Admin UI),Javascript(Basic).
-
-. DevOps & Tools: Git, GitHub, VS Code, Postman (API Testing).
-
-. Learning Goal (Current): Integrating JavaScript/React for a dynamic frontend      
-
-
-## 🙌 Author
-
-**Shimran Tuti**
-Aspiring Full Stack Developer 🚀
-
-GitHub: [https://github.com/shimrantuti](https://github.com/shimrantuti)
-
-##  If you like this project
-Give it a ⭐ on GitHub and share your feedback!
-
----
+MIT

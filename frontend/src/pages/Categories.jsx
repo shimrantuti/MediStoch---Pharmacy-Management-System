@@ -123,7 +123,8 @@ export default function Categories() {
       console.error("Failed to delete category:", err);
 
       setError(
-        err.response?.data?.detail ||
+        err.response?.data?.error ||
+          err.response?.data?.detail ||
           "Unable to delete category. It may be in use or you may not have permission."
       );
     } finally {

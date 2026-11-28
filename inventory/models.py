@@ -27,8 +27,11 @@ class Medicine(models.Model):
 
     @property
     def total_available_stock(self):
-        today=timezone.now().date()
-        valid_batches = self.batch_set.filter(expiry_date__gt=today)
+        today = timezone.localdate()
+        valid_batches = self.batch_set.filter(
+            expiry_date__gt=today,
+            inventory_status="ACTIVE",
+        )
         total=valid_batches.aggregate(Sum("current_quantity"))["current_quantity__sum"]
         return total or 0
     
@@ -149,8 +152,8 @@ class Order(models.Model):
     def update_total_bill(self):
         items=self.items.all()
         bill = sum(item.quantity * item.price_at_sale for item in items)
-        self.total_amount=bill
-        self.save()
+        self.total_amount = bill
+        self.save(update_fields=["total_amount"])
     def __str__(self):
         return self.customer_name
     
@@ -215,16 +218,6 @@ class SalesOrderItem(models.Model):
                 current_quantity=F("current_quantity") + qty
             )
 
-    def delete(self,*args,**kwargs):
-        # Refund the quantity back to the batch when an item is deleted
-        self.batch.current_quantity += self.quantity
-        self.batch.save()
-        
-        # 2. Store the order reference BEFORE deleting the item
-        order_to_update = self.order
-        super().delete(*args,**kwargs)
-        #Refresh the bill
-        order_to_update.update_total_bill()
 
     @staticmethod
     def decrease_stock(batch_id, qty):
@@ -237,6 +230,35 @@ class SalesOrderItem(models.Model):
             )
 
     # =========================================
+    # BUSINESS RULES
+    # =========================================
+    # Lock order used everywhere in the app:  Order -> Batches (ascending id).
+    # Taking locks in one consistent order is what prevents deadlocks when two
+    # requests touch the same rows at the same time (effective on PostgreSQL).
+    @staticmethod
+    def _lock_draft_order(order_id):
+        order = Order.objects.select_for_update().get(pk=order_id)
+
+        if order.status != "DRAFT":
+            raise ValidationError({
+                "order": "Items can only be changed while the order is in DRAFT status."
+            })
+
+        return order
+
+    @staticmethod
+    def _assert_batch_sellable(batch):
+        if batch.inventory_status != "ACTIVE":
+            raise ValidationError({
+                "batch": "This batch has been removed from inventory."
+            })
+
+        if batch.expiry_date <= timezone.localdate():
+            raise ValidationError({
+                "batch": "This batch has expired."
+            })
+
+    # =========================================
     # SAVE
     # =========================================
     def save(self, *args, **kwargs):
@@ -246,6 +268,8 @@ class SalesOrderItem(models.Model):
             self.full_clean()
 
             with transaction.atomic():
+
+                order = self._lock_draft_order(self.order_id)
 
                 is_update = self.pk is not None
 
@@ -263,21 +287,22 @@ class SalesOrderItem(models.Model):
                         .get(pk=self.pk)
                     )
 
+                    if old_item.order_id != self.order_id:
+                        raise ValidationError({
+                            "order": "An item cannot be moved to another order."
+                        })
+
                     old_batch_id = old_item.batch_id
                     old_quantity = old_item.quantity
 
-                    # Deadlock-safe lock ordering
-                    batch_ids = sorted(
-                        {
-                            old_batch_id,
-                            self.batch_id
-                        }
-                    )
+                    # Deadlock-safe lock ordering (ascending id)
+                    batch_ids = sorted({old_batch_id, self.batch_id})
 
                     locked_batches = (
                         Batch.objects
                         .select_for_update()
                         .filter(pk__in=batch_ids)
+                        .order_by("id")
                     )
 
                     batch_map = {
@@ -285,12 +310,9 @@ class SalesOrderItem(models.Model):
                         for batch in locked_batches
                     }
 
-                    current_batch = (
-                        batch_map[self.batch_id]
-                    )
+                    current_batch = batch_map[self.batch_id]
 
                     # Same batch update
-
                     if old_batch_id == self.batch_id:
 
                         available_stock = (
@@ -304,18 +326,23 @@ class SalesOrderItem(models.Model):
                                 f"Only {available_stock} items available."
                             })
 
-                    # Batch changed
+                        # Selling MORE from a batch re-checks that it is still sellable
+                        if self.quantity > old_quantity:
+                            self._assert_batch_sellable(current_batch)
 
+                    # Batch changed
                     else:
 
-                        if (
-                            self.quantity >
-                            current_batch.current_quantity
-                        ):
+                        self._assert_batch_sellable(current_batch)
+
+                        if self.quantity > current_batch.current_quantity:
                             raise ValidationError({
                                 "quantity":
                                 f"Only {current_batch.current_quantity} items available in new batch."
                             })
+
+                        # A different batch may have a different MRP
+                        self.price_at_sale = current_batch.mrp
 
                 # =============================
                 # CREATE CASE
@@ -328,10 +355,9 @@ class SalesOrderItem(models.Model):
                         .get(pk=self.batch_id)
                     )
 
-                    if (
-                        self.quantity >
-                        current_batch.current_quantity
-                    ):
+                    self._assert_batch_sellable(current_batch)
+
+                    if self.quantity > current_batch.current_quantity:
                         raise ValidationError({
                             "quantity":
                             f"Only {current_batch.current_quantity} items available."
@@ -341,9 +367,7 @@ class SalesOrderItem(models.Model):
                 # HISTORICAL PRICING
                 # =============================
                 if self.price_at_sale is None:
-                    self.price_at_sale = (
-                        current_batch.mrp
-                    )
+                    self.price_at_sale = current_batch.mrp
 
                 # =============================
                 # SAVE MAIN OBJECT FIRST
@@ -353,56 +377,32 @@ class SalesOrderItem(models.Model):
                 # =============================
                 # STOCK UPDATE
                 # =============================
-
                 if is_update:
 
                     # SAME BATCH
                     if old_batch_id == self.batch_id:
 
-                        delta = (
-                            self.quantity -
-                            old_quantity
-                        )
+                        delta = self.quantity - old_quantity
 
                         if delta > 0:
-
-                            self.decrease_stock(
-                                current_batch.pk,
-                                delta
-                            )
+                            self.decrease_stock(current_batch.pk, delta)
 
                         elif delta < 0:
-
-                            self.increase_stock(
-                                current_batch.pk,
-                                abs(delta)
-                            )
+                            self.increase_stock(current_batch.pk, abs(delta))
 
                     # BATCH CHANGED
                     else:
-
-                        self.increase_stock(
-                            old_batch_id,
-                            old_quantity
-                        )
-
-                        self.decrease_stock(
-                            current_batch.pk,
-                            self.quantity
-                        )
+                        self.increase_stock(old_batch_id, old_quantity)
+                        self.decrease_stock(current_batch.pk, self.quantity)
 
                 # CREATE
                 else:
-
-                    self.decrease_stock(
-                        current_batch.pk,
-                        self.quantity
-                    )
+                    self.decrease_stock(current_batch.pk, self.quantity)
 
                 # =============================
                 # UPDATE ORDER TOTAL
                 # =============================
-                self.order.update_total_bill()
+                order.update_total_bill()
 
         except ValidationError:
             raise
@@ -425,27 +425,30 @@ class SalesOrderItem(models.Model):
 
             with transaction.atomic():
 
+                # Only DRAFT orders may lose items. This also prevents a
+                # double refund: cancel_order already restores stock for
+                # every item of a CANCELLED order.
+                order = self._lock_draft_order(self.order_id)
+
                 batch = (
                     Batch.objects
                     .select_for_update()
                     .get(pk=self.batch_id)
                 )
 
-                order = self.order
-
                 # Restore stock
-                self.increase_stock(
-                    batch.pk,
-                    self.quantity
-                )
+                self.increase_stock(batch.pk, self.quantity)
 
                 # Delete row
-                super().delete(*args, **kwargs)
+                result = super().delete(*args, **kwargs)
 
                 # Update bill
-                order.update_total_bill(
+                order.update_total_bill()
 
-                )
+                return result
+
+        except ValidationError:
+            raise
 
         except Exception:
 
@@ -455,4 +458,3 @@ class SalesOrderItem(models.Model):
             )
 
             raise
-

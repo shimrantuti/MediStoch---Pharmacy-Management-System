@@ -253,10 +253,17 @@ function NewSale() {
         ...allocated,
       ]);
 
-      // Approximate total using selected starting batch MRP.
+      // Exact total from what the server allocated: each batch has its own MRP.
       setSaleTotal(
         (previous) =>
-          previous + price * requestedQuantity
+          previous +
+          allocated.reduce(
+            (sum, item) =>
+              sum +
+              Number(item.quantity) *
+                Number(item.price_at_sale ?? price),
+            0
+          )
       );
 
       await refreshBatches(medicineId);

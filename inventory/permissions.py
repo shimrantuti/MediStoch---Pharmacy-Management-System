@@ -79,3 +79,17 @@ class IsAdminBatchDispose(BasePermission):
             return True
 
         return request.user.groups.filter(name="ADMIN").exists()
+
+
+def get_user_role(user):
+    """Single source of truth for a user's role (used for the JWT claim)."""
+    if not user or not user.is_authenticated:
+        return "UNKNOWN"
+
+    if user.is_superuser or user.groups.filter(name="ADMIN").exists():
+        return "ADMIN"
+
+    if user.groups.filter(name="SELLER").exists():
+        return "SELLER"
+
+    return "UNKNOWN"
