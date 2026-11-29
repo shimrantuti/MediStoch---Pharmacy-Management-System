@@ -34,6 +34,7 @@ const sections = [
   },
   {
     heading: "Management",
+    adminOnly: true,
     items: [
       { label: "Suppliers", path: "/suppliers", icon: Truck },
       { label: "Purchases", path: "/purchases", icon: PackagePlus },
@@ -47,6 +48,10 @@ export default function Layout() {
   const navigate = useNavigate();
   const location = useLocation();
   const role = (localStorage.getItem("role") || "UNKNOWN").toUpperCase();
+  // Suppliers and Purchases are admin-only (the server enforces this too).
+  const visibleSections = sections.filter(
+    (section) => !section.adminOnly || role === "ADMIN"
+  );
 
   const currentPage =
     allItems.find((item) => location.pathname.startsWith(item.path))?.label ||
@@ -83,7 +88,7 @@ export default function Layout() {
         </div>
 
         <nav className="flex-1 space-y-6 overflow-y-auto px-4 pb-5">
-          {sections.map((section) => (
+          {visibleSections.map((section) => (
             <div key={section.heading}>
               <p className="mb-2 px-3 text-[11px] font-semibold uppercase tracking-widest text-green-100/40">
                 {section.heading}

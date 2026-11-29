@@ -27,6 +27,12 @@ function ProtectedLayout() {
   return <Layout />;
 }
 
+function AdminOnly({ children }) {
+  const role = (localStorage.getItem("role") || "").toUpperCase();
+
+  return role === "ADMIN" ? children : <Navigate to="/dashboard" replace />;
+}
+
 function App() {
   return (
     <BrowserRouter>
@@ -41,8 +47,8 @@ function App() {
           <Route path="/batches" element={<Batches />} />
           <Route path="/sales/new" element={<NewSale />} />
           <Route path="/orders" element={<Orders />} />
-          <Route path="/suppliers" element={<Suppliers />} />
-          <Route path="/purchases" element={<Purchases />} />
+          <Route path="/suppliers" element={<AdminOnly><Suppliers /></AdminOnly>} />
+          <Route path="/purchases" element={<AdminOnly><Purchases /></AdminOnly>} />
         </Route>
 
         <Route
