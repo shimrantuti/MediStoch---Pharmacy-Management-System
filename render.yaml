@@ -3,12 +3,14 @@ databases:
   - name: pharmacy-db
     databaseName: pharmacy
     user: pharmacy
+    plan: free
 
 services:
   - type: web
     name: pharmacy-api
     runtime: python
-    buildCommand: ./build.sh
+    plan: free
+    buildCommand: bash build.sh
     startCommand: gunicorn core.wsgi:application
     envVars:
       - key: PYTHON_VERSION
