@@ -486,6 +486,21 @@ class AuthTests(PharmacyAPITestCase):
         response = self.client.post("/api/token/", {"username": "admin_user", "password": "nope"}, format="json")
         self.assertEqual(response.status_code, 401)
 
+    def preflight(self, origin):
+        return self.client.options(
+            "/api/token/",
+            HTTP_ORIGIN=origin,
+            HTTP_ACCESS_CONTROL_REQUEST_METHOD="POST",
+            HTTP_ACCESS_CONTROL_REQUEST_HEADERS="content-type",
+        )
+
+    def test_cors_allows_the_hosted_frontend_and_blocks_other_sites(self):
+        vercel = "https://medi-stoch-pharmacy-management-syst.vercel.app"
+        self.assertEqual(self.preflight(vercel)["Access-Control-Allow-Origin"], vercel)
+        self.assertEqual(self.preflight("http://localhost:5173")["Access-Control-Allow-Origin"], "http://localhost:5173")
+        self.assertNotIn("Access-Control-Allow-Origin", self.preflight("https://evil.example.com"))
+        self.assertNotIn("Access-Control-Allow-Origin", self.preflight("http://foo.vercel.app"))  # not https
+
     def test_default_roles_exist_after_migration(self):
         self.assertTrue(Group.objects.filter(name="ADMIN").exists())
         self.assertTrue(Group.objects.filter(name="SELLER").exists())

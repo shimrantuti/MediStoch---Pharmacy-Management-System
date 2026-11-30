@@ -79,6 +79,15 @@ CORS_ALLOWED_ORIGINS = env_list(
 )
 CSRF_TRUSTED_ORIGINS = env_list("CSRF_TRUSTED_ORIGINS")
 
+# Frontends hosted on Vercel (the production domain and its preview domains).
+# Login uses a JWT in the Authorization header, not cookies, so allowing these
+# origins does not expose any data by itself. Override with the env variable
+# CORS_ALLOWED_ORIGIN_REGEXES (comma-separated) or set it empty to switch it off.
+CORS_ALLOWED_ORIGIN_REGEXES = env_list(
+    "CORS_ALLOWED_ORIGIN_REGEXES",
+    r"^https://[a-z0-9-]+\.vercel\.app$",
+)
+
 if not DEBUG:
     # Hosting platforms terminate TLS in front of Django.
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
