@@ -33,6 +33,13 @@ function getRoleFromToken(token) {
   return "UNKNOWN";
 }
 
+// Optional "Try the demo" button. It only appears when both variables are set in the
+// hosting dashboard. They end up in the public JavaScript, so they must belong to a
+// demo account whose password is meant to be shared.
+const demoUsername = import.meta.env.VITE_DEMO_USERNAME;
+const demoPassword = import.meta.env.VITE_DEMO_PASSWORD;
+const hasDemo = Boolean(demoUsername && demoPassword);
+
 export default function Login() {
   const navigate = useNavigate();
   const [username, setUsername] = useState("");
@@ -41,13 +48,12 @@ export default function Login() {
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
 
-  const handleLogin = async (event) => {
-    event.preventDefault();
+  const signIn = async (user, pass) => {
     setError("");
     setLoading(true);
 
     try {
-      const response = await api.post("/api/token/", { username, password });
+      const response = await api.post("/api/token/", { username: user, password: pass });
 
       localStorage.setItem("access", response.data.access);
       localStorage.setItem("refresh", response.data.refresh);
@@ -59,11 +65,16 @@ export default function Login() {
       setError(
         err.response?.status === 401
           ? "Invalid username or password."
-          : "Unable to connect to the server. Check that Django is running."
+          : "Unable to connect to the server. If it has been idle it can take up to a minute to wake up, so please try again."
       );
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleLogin = (event) => {
+    event.preventDefault();
+    signIn(username, password);
   };
 
   const features = [
@@ -181,6 +192,22 @@ export default function Login() {
               {loading ? "Signing in..." : "Sign in"}
             </button>
           </form>
+
+          {hasDemo && (
+            <div className="mt-6 border-t border-slate-100 pt-6">
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => signIn(demoUsername, demoPassword)}
+                className="w-full rounded-xl border border-[#287451] py-3 font-semibold text-[#287451] transition hover:bg-[#F0F8F0] disabled:opacity-60"
+              >
+                Try the demo (seller account)
+              </button>
+              <p className="mt-2 text-center text-xs text-slate-500">
+                No sign-up needed. If the server has been idle, the first load can take up to a minute.
+              </p>
+            </div>
+          )}
         </div>
       </div>
     </div>
