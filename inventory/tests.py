@@ -4,13 +4,15 @@ API tests for the pharmacy inventory / billing workflow.
 Run with:  python manage.py test
 """
 from datetime import timedelta
+from io import StringIO
 
 from django.contrib.auth.models import Group, User
 from django.db import IntegrityError, transaction
 from django.db.models import F
-from django.test import override_settings
+from django.core.management import call_command
+from django.test import TestCase, override_settings
 from django.utils import timezone
-from rest_framework.test import APITestCase
+from rest_framework.test import APIClient, APITestCase
 from rest_framework_simplejwt.tokens import AccessToken
 
 from inventory.models import (
@@ -617,3 +619,63 @@ class StockInTests(PharmacyAPITestCase):
         response = self.add_medicine(order_id, 10, batch=new_batch)
         self.assertEqual(response.status_code, 201, response.data)
         self.assertEqual(self.qty(new_batch), 90)
+
+
+class SeedDemoTests(TestCase):
+    """The seed command must produce consistent stock and bills, and be safe to rerun."""
+
+    def run_seed(self):
+        out = StringIO()
+        call_command("seed_demo", password="Demo-Pass-123", stdout=out)
+        return out.getvalue()
+
+    def test_demo_data_is_consistent(self):
+        self.run_seed()
+
+        self.assertEqual(Medicine.objects.count(), 8)
+        self.assertEqual(Batch.objects.count(), 9)
+
+        for batch in Batch.objects.all():
+            sold = sum(i.quantity for i in batch.salesorderitem_set.exclude(order__status="CANCELLED"))
+            self.assertEqual(batch.current_quantity, batch.initial_quantity - sold, batch.batch_no)
+
+        for order in Order.objects.all():
+            expected = sum(i.quantity * i.price_at_sale for i in order.items.all())
+            self.assertEqual(order.total_amount, expected, order.customer_name)
+
+        statuses = sorted(Order.objects.values_list("status", flat=True))
+        self.assertEqual(statuses, ["CANCELLED", "COMPLETED", "COMPLETED"])
+
+    def test_demo_data_shows_up_on_the_dashboard_lists(self):
+        self.run_seed()
+        admin = User.objects.get(username="demo_admin")
+        client = APIClient()
+        client.force_authenticate(admin)
+        with override_settings(SECURE_SSL_REDIRECT=False):
+            out = client.get("/inventory/batch/out_of_stock/").data
+            soon = client.get("/inventory/batch/expiring_soon/").data
+            expired = client.get("/inventory/batch/expired/").data
+
+        # Metformin has no batch at all; Azithromycin only has an expired one, which is not sellable.
+        self.assertEqual(sorted(m["medicine_name"] for m in out["results"]), ["Azithromycin 500 mg", "Metformin 500 mg"])
+        self.assertGreaterEqual(soon["count"], 2)
+        self.assertEqual([b["batch_no"] for b in expired["results"]], ["AZI-2604"])
+
+    def test_running_it_twice_does_not_duplicate_anything(self):
+        self.run_seed()
+        counts = (Medicine.objects.count(), Batch.objects.count(), Order.objects.count(), User.objects.count())
+        self.assertIn("already exist", self.run_seed())
+        self.assertEqual(counts, (Medicine.objects.count(), Batch.objects.count(), Order.objects.count(), User.objects.count()))
+
+    def test_demo_users_have_the_right_roles(self):
+        self.run_seed()
+        seller = User.objects.get(username="demo_seller")
+        admin = User.objects.get(username="demo_admin")
+        self.assertEqual(list(seller.groups.values_list("name", flat=True)), ["SELLER"])
+        self.assertEqual(list(admin.groups.values_list("name", flat=True)), ["ADMIN"])
+        self.assertFalse(seller.is_staff or admin.is_staff)   # no Django admin access
+
+    def test_no_password_means_no_users(self):
+        out = StringIO()
+        call_command("seed_demo", stdout=out)
+        self.assertFalse(User.objects.filter(username__startswith="demo_").exists())
