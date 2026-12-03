@@ -1,0 +1,14 @@
+# Keep secrets, local data and heavy folders out of the image.
+.git
+.gitignore
+.venv
+venv
+.env
+db.sqlite3
+__pycache__
+*.pyc
+staticfiles
+node_modules
+frontend
+*.zip
+README.md

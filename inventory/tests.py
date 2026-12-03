@@ -3,8 +3,10 @@ API tests for the pharmacy inventory / billing workflow.
 
 Run with:  python manage.py test
 """
+import os
 from datetime import timedelta
 from io import StringIO
+from unittest import mock
 
 from django.contrib.auth.models import Group, User
 from django.db import IntegrityError, transaction
@@ -677,5 +679,9 @@ class SeedDemoTests(TestCase):
 
     def test_no_password_means_no_users(self):
         out = StringIO()
-        call_command("seed_demo", stdout=out)
+        # The command also reads DEMO_PASSWORD from the environment (the Docker setup sets it),
+        # so make sure it is absent for this test.
+        with mock.patch.dict(os.environ):
+            os.environ.pop("DEMO_PASSWORD", None)
+            call_command("seed_demo", stdout=out)
         self.assertFalse(User.objects.filter(username__startswith="demo_").exists())
