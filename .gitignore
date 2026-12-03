@@ -18,3 +18,9 @@ frontend/.env
 # Misc
 *.zip
 .DS_Store
+
+session.txt
+logs/
+*.log
+test-result.txt
+docker-logs.txt
