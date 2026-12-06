@@ -535,6 +535,42 @@ ADMIN
 
 ---
 
+🛠️ Errors I Faced & How I Fixed Them
+
+These are real problems I met while building, testing and deploying this project. I do not show any passwords. If I am not fully sure about the cause, I write "most likely".
+
+Where	What went wrong	Why it happened	How I fixed it
+My computer	No module named 'psycopg'	I ran the project with the wrong Python, not the project's .venv	I turned on .venv first. The prompt now shows (.venv)
+My computer	UnorderedObjectListWarning	A list had no fixed order. A database can return rows in any order	I set an order on every list
+Windows	LF will be replaced by CRLF	Windows and Linux end lines in different ways	I added a rule in .gitattributes and a clean-up step in the Dockerfile
+Git	rejected ... (fetch first)	GitHub had README changes that my computer did not have	I pulled and merged first. I did not force push
+Render	"Invalid username or password" on the live site	Most likely the online database was new and empty, so my local login was not there	The build script now makes or updates the admin on every deploy
+Render	Slow first load, and Not Found: / in the logs	The free server sleeps when idle. Render also checks /, and my API has no page there	The login page tells the user to wait. The log line is harmless
+Vercel	The import screen showed "Services"	Vercel found two apps in my repo	I imported only the frontend folder
+Vercel	"Unable to connect to the server"	Most likely the server did not allow my website's address (this is called CORS). After I allowed it, the message changed to "Invalid username or password". That showed my requests were reaching the server	I allowed my website's address, and I also allowed *.vercel.app
+Docker	failed to connect to the docker API	Docker Desktop was not running	I opened it and waited for "Engine running"
+Tests	One test passed on my computer but failed in the container	The test expected DEMO_PASSWORD to be empty, but the container sets it	The test now clears it before it runs
+Problems I stopped before they happened
+
+I found these by reading my setup. They did not hurt me.
+
+Script permission: Git saved build.sh as a file that cannot run. So render.yaml uses bash build.sh.
+Paid plan by mistake: I wrote plan: free for the server and the database.
+Wrong place for a setting: VITE_API_URL was set for Development only. I changed it to Production before I deployed.
+404 after refresh: I added vercel.json so a page like /orders still opens after a refresh.
+Port clash: The Docker database uses port 5433, so it does not clash with a PostgreSQL on my computer.
+
+My own tests also found bugs, like the price and total being changed by the user, expired batches being sold, and stock being given back two times when an order was cancelled. You can read about them in Technical Challenges & Solutions above.
+
+What I learned:
+
+Always check which Python or environment is running.
+One error message on the screen can have many causes. The browser's Network tab shows the real one.
+Some settings are read only when the site is built, so I must deploy again after I change them.
+A test should not depend on the computer it runs on.
+
+---
+
 ## 📌 Current Development Status
 
 ### Completed
