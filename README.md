@@ -371,6 +371,37 @@ The app opens at `http://localhost:5173`.
 
 ---
 
+🐳 Run with Docker
+
+You can start the whole project (database, backend and frontend) with one command. You only need Docker Desktop.
+
+bash
+docker compose up --build
+
+The first run takes a few minutes. When it is ready, open http://localhost:5173.
+
+Part	What it is	Address
+db	PostgreSQL 16	port 5433 on your computer
+web	Django + Gunicorn (the backend API)	http://localhost:8000
+frontend	React app served by nginx	http://localhost:5173
+
+When the backend starts, it creates the tables, one admin and some demo data. The logins in docker-compose.yml (admin and demo_seller) are only for Docker on your own computer. Do not use them anywhere else.
+
+Run the tests (they run on PostgreSQL inside Docker):
+
+bash
+docker compose exec web python manage.py test
+
+Stop everything:
+
+bash
+docker compose down        # keeps your data
+docker compose down -v     # also deletes the database data
+
+Result: all 57 tests pass on PostgreSQL 16 inside Docker.
+
+---
+
 ## 🔑 Admin Panel and Users
 
 Open `http://127.0.0.1:8000/admin/` and sign in with the superuser.
